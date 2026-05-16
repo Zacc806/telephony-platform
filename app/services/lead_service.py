@@ -1,0 +1,77 @@
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models.lead import Lead, LeadStatus
+from app.schemas.lead import LeadCreate, LeadStatusUpdate
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class LeadService:
+    def __init__(self, db: AsyncSession):
+        self._db = db
+
+    async def create_lead(self, data: LeadCreate) -> Lead:
+        """
+        Create lead with duplicate detection per business rules:
+        - IN_PROGRESS / MEETING / SCHEDULED → return existing (mark as duplicate)
+        - REJECTED / UNAVAILABLE → create new (client may have reconsidered)
+        """
+        existing = await self._find_by_phone(data.phone)
+
+        if existing and existing.status in (
+            LeadStatus.IN_PROGRESS, LeadStatus.MEETING, LeadStatus.SCHEDULED
+        ):
+            logger.info(f"Duplicate lead: phone={data.phone}, existing_id={existing.id}")
+            existing.is_duplicate = True
+            await self._db.commit()
+            return existing
+
+        lead = Lead(
+            phone=data.phone,
+            name=data.name,
+            source=data.source,
+            source_number=data.source_number,
+            bitrix_id=data.bitrix_id,
+            status=LeadStatus.NEW,
+            attempt_count=0,
+            is_duplicate=False,
+        )
+        self._db.add(lead)
+        await self._db.commit()
+        await self._db.refresh(lead)
+        logger.info(f"Lead created: id={lead.id}, phone={lead.phone}, source={lead.source}")
+        return lead
+
+    async def get_lead(self, lead_id: int) -> Lead | None:
+        result = await self._db.execute(select(Lead).where(Lead.id == lead_id))
+        return result.scalar_one_or_none()
+
+    async def update_status(self, lead_id: int, update: LeadStatusUpdate) -> Lead | None:
+        lead = await self.get_lead(lead_id)
+        if not lead:
+            return None
+        lead.status = update.status
+        if update.reject_reason is not None:
+            lead.reject_reason = update.reject_reason
+        if update.scheduled_at is not None:
+            lead.scheduled_at = update.scheduled_at
+        if update.assigned_manager_id is not None:
+            lead.assigned_manager_id = update.assigned_manager_id
+        await self._db.commit()
+        await self._db.refresh(lead)
+        return lead
+
+    async def increment_attempt(self, lead_id: int) -> Lead | None:
+        lead = await self.get_lead(lead_id)
+        if not lead:
+            return None
+        lead.attempt_count += 1
+        await self._db.commit()
+        return lead
+
+    async def _find_by_phone(self, phone: str) -> Lead | None:
+        result = await self._db.execute(
+            select(Lead).where(Lead.phone == phone).order_by(Lead.created_at.desc())
+        )
+        return result.scalar_one_or_none()

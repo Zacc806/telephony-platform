@@ -36,6 +36,7 @@ class Call(Base):
     duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
     recording_path: Mapped[str | None] = mapped_column(String(255))
     asterisk_unique_id: Mapped[str | None] = mapped_column(String(50), index=True, unique=True)
+    bitrix_call_id: Mapped[str | None] = mapped_column(String(100))
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

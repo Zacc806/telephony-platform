@@ -83,6 +83,18 @@ async def process_call_result_async(
         )
         logger.info(f"Scheduled WhatsApp for lead {lead.id}")
 
+    # Sync call result to Bitrix24 if this call has a bitrix_call_id
+    from app.tasks.sync_tasks import sync_call_to_bitrix
+    if hasattr(call, 'bitrix_call_id') and call.bitrix_call_id:
+        sync_call_to_bitrix.apply_async(
+            kwargs={
+                "call_id": call.id,
+                "bitrix_call_id": call.bitrix_call_id,
+                "recording_url": call.recording_path,
+            },
+            countdown=0,
+        )
+
     return {
         "lead_id": lead.id,
         "lead_status": lead.status.value,

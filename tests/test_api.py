@@ -45,7 +45,8 @@ async def test_health_endpoint():
 async def test_create_lead_returns_201(mock_lead):
     from app.main import app
     with patch("app.routers.leads.LeadService") as MockService, \
-         patch("app.routers.leads.dial_lead") as mock_dial:
+         patch("app.routers.leads.dial_lead") as mock_dial, \
+         patch("app.routers.leads.push_lead_to_bitrix") as mock_push:
         instance = MockService.return_value
         instance.create_lead = AsyncMock(return_value=mock_lead)
 
@@ -76,7 +77,8 @@ async def test_get_lead_not_found():
 async def test_create_lead_schedules_call_when_not_duplicate(mock_lead):
     from app.main import app
     with patch("app.routers.leads.LeadService") as MockService, \
-         patch("app.routers.leads.dial_lead") as mock_dial:
+         patch("app.routers.leads.dial_lead") as mock_dial, \
+         patch("app.routers.leads.push_lead_to_bitrix") as mock_push:
         instance = MockService.return_value
         mock_lead.is_duplicate = False
         instance.create_lead = AsyncMock(return_value=mock_lead)
@@ -90,3 +92,4 @@ async def test_create_lead_schedules_call_when_not_duplicate(mock_lead):
 
     assert resp.status_code == 201
     mock_dial.apply_async.assert_called_once()
+    mock_push.apply_async.assert_called_once()

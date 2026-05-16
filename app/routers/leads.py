@@ -4,6 +4,7 @@ from app.database import get_db
 from app.schemas.lead import LeadCreate, LeadResponse, LeadStatusUpdate
 from app.services.lead_service import LeadService
 from app.tasks.call_tasks import dial_lead
+from app.tasks.sync_tasks import push_lead_to_bitrix
 
 router = APIRouter(prefix="/leads", tags=["leads"])
 
@@ -19,6 +20,10 @@ async def create_lead(data: LeadCreate, db: AsyncSession = Depends(get_db)):
         dial_lead.apply_async(
             kwargs={"lead_id": lead.id, "manager_extension": "101"},
             countdown=0,
+        )
+        push_lead_to_bitrix.apply_async(
+            kwargs={"lead_id": lead.id},
+            countdown=2,
         )
 
     return lead

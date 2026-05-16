@@ -81,3 +81,23 @@ async def test_get_queue_status():
     call_args = mock_manager.send_action.call_args[0][0]
     assert call_args["Action"] == "QueueStatus"
     assert call_args["Queue"] == "managers"
+
+
+@pytest.mark.asyncio
+async def test_originate_call_normalizes_e164():
+    """+7XXXXXXXXXX E.164 format is handled correctly."""
+    mock_manager = MagicMock()
+    mock_manager.send_action = AsyncMock(return_value={"Response": "Success"})
+    service = AmiService(mock_manager)
+    await service.originate_call(phone="+77011234567", manager_extension="101", lead_id=1)
+    call_args = mock_manager.send_action.call_args[0][0]
+    assert "77011234567" in str(call_args)
+
+
+@pytest.mark.asyncio
+async def test_originate_call_invalid_phone_raises():
+    """Invalid phone number raises ValueError."""
+    mock_manager = MagicMock()
+    service = AmiService(mock_manager)
+    with pytest.raises(ValueError, match="Invalid phone number"):
+        await service.originate_call(phone="123", manager_extension="101", lead_id=1)

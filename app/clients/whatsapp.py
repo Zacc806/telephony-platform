@@ -47,7 +47,7 @@ class WhatsAppClient:
         response.raise_for_status()
         data = response.json()
 
-        message_id = data.get("messages", [{}])[0].get("id", "")
+        message_id = data.get("messages", [{}])[0].get("id") or None
         logger.info(f"WhatsApp sent to {to_phone}: msg_id={message_id}")
         return message_id
 

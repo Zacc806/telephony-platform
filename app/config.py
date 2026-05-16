@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     ami_secret: str = "amipassword"
     debug: bool = False
 
+    # Bitrix24 integration
+    # Format: https://your-domain.bitrix24.ru/rest/1/webhook_token/
+    bitrix_webhook_url: str = ""
+    bitrix_user_id: str = "1"
+
 
 @lru_cache
 def get_settings() -> Settings:

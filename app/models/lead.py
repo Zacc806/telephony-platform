@@ -1,8 +1,15 @@
-from datetime import datetime
+from __future__ import annotations
+
+from datetime import datetime, timezone
 from enum import Enum as PyEnum
+from typing import TYPE_CHECKING
+
 from sqlalchemy import String, DateTime, Integer, Enum, Text, Boolean
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
+
+if TYPE_CHECKING:
+    from app.models.call import Call
 
 
 class LeadStatus(PyEnum):
@@ -20,7 +27,7 @@ class Lead(Base):
     __tablename__ = "leads"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    phone: Mapped[str] = mapped_column(String(20), index=True)
+    phone: Mapped[str] = mapped_column(String(20), index=True, unique=True)
     name: Mapped[str | None] = mapped_column(String(100))
     source: Mapped[str | None] = mapped_column(String(50))
     source_number: Mapped[str | None] = mapped_column(String(20))
@@ -34,8 +41,12 @@ class Lead(Base):
     reject_reason: Mapped[str | None] = mapped_column(Text)
     is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.utcnow
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
     )
+
+    calls: Mapped[list[Call]] = relationship("Call", back_populates="lead")

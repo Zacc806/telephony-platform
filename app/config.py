@@ -20,6 +20,15 @@ class Settings(BaseSettings):
     bitrix_webhook_url: str = ""
     bitrix_user_id: str = "1"
 
+    # WhatsApp Business API (Meta Cloud API)
+    whatsapp_token: str = ""
+    whatsapp_phone_id: str = ""
+    whatsapp_from_number: str = ""
+
+    # Telegram Bot for supervisor alerts
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

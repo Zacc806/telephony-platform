@@ -55,6 +55,29 @@ services:
     volumes:
       - ./app:/app/app
 
+  worker:
+    build: .
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=4
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+
+  beat:
+    build: .
+    command: celery -A app.worker.celery_app beat --loglevel=info
+    env_file:
+      - .env
+    depends_on:
+      - worker
+    volumes:
+      - ./app:/app/app
+
 volumes:
   postgres_data:
   asterisk_recordings:

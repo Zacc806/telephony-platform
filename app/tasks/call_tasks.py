@@ -107,6 +107,17 @@ def scan_and_schedule_new_leads() -> None:
                 )
                 logger.info(f"Scheduled immediate call for new lead {lead.id}")
             await db.commit()
+            # Alert supervisor if queue is overflowing (10+ new leads waiting)
+            if len(new_leads) >= 10:
+                from app.tasks.notification_tasks import send_telegram_alert
+                send_telegram_alert.apply_async(
+                    kwargs={
+                        "alert_type": "queue_overflow",
+                        "lead_count": len(new_leads),
+                        "wait_minutes": 2,
+                    },
+                    countdown=0,
+                )
             logger.info(
                 f"scan_and_schedule_new_leads: {len(new_leads)} leads scheduled"
             )

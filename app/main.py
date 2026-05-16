@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from app.routers import leads, calls, webhooks
+from app.routers import leads, calls, webhooks, tracking
 from app.services.ami import connect_ami, disconnect_ami
 import logging
 
@@ -28,6 +28,7 @@ app = FastAPI(
 app.include_router(leads.router)
 app.include_router(calls.router)
 app.include_router(webhooks.router)
+app.include_router(tracking.router)
 
 
 @app.get("/health")

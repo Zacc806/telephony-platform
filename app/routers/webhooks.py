@@ -104,3 +104,81 @@ async def call_result_webhook(
         return await process_call_result_async(payload, db)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# ── INBOUND CALLS ─────────────────────────────────────────────────────────
+
+
+class InboundCallPayload(BaseModel):
+    caller_number: str         # client's phone number
+    called_number: str         # Freedom virtual tracking number
+    asterisk_unique_id: str
+
+
+async def process_inbound_call_async(
+    payload: InboundCallPayload,
+    db: AsyncSession,
+) -> dict:
+    """
+    Process an inbound call:
+    1. Look up channel by called_number (call tracking)
+    2. Create or find lead with channel tag
+    3. Record inbound Call
+    4. Return routing instructions for Asterisk
+    """
+    from app.services.tracking_service import TrackingService
+    from app.services.lead_service import LeadService
+    from app.schemas.lead import LeadCreate
+    from app.models.call import Call, CallDirection
+    from app.utils.phone import normalize_phone
+
+    try:
+        caller = normalize_phone(payload.caller_number)
+    except ValueError:
+        caller = payload.caller_number  # non-standard format — keep as-is
+
+    tracking_svc = TrackingService(db)
+    channel = await tracking_svc.lookup_channel(payload.called_number)
+
+    lead_svc = LeadService(db)
+    lead = await lead_svc.create_lead(LeadCreate(
+        phone=caller,
+        source=channel,
+        source_number=payload.called_number,
+    ))
+
+    call = Call(
+        lead_id=lead.id,
+        direction=CallDirection.INBOUND,
+        asterisk_unique_id=payload.asterisk_unique_id,
+    )
+    db.add(call)
+    await db.commit()
+
+    action = "existing_lead" if lead.is_duplicate else "queued"
+    logger.info(
+        f"Inbound call: caller={caller}, channel={channel}, "
+        f"lead_id={lead.id}, action={action}"
+    )
+
+    return {
+        "lead_id": lead.id,
+        "channel": channel,
+        "action": action,
+    }
+
+
+@router.post("/inbound-call")
+async def inbound_call_webhook(
+    payload: InboundCallPayload,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Webhook from Asterisk: incoming call received on a tracking number.
+    Called from Asterisk dialplan via AGI/ARI before routing to queue.
+    """
+    try:
+        return await process_inbound_call_async(payload, db)
+    except Exception as e:
+        logger.error(f"inbound_call_webhook error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

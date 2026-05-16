@@ -5,11 +5,15 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
-from app.models.call import Call, CallResult
+from app.models.call import Call, CallDirection, CallResult
 from app.models.lead import Lead
+from app.schemas.lead import LeadCreate
 from app.services.call_result_service import CallResultService
+from app.services.lead_service import LeadService
+from app.services.tracking_service import TrackingService
 from app.tasks.call_tasks import dial_lead
 from app.tasks.notification_tasks import send_whatsapp_task
+from app.utils.phone import normalize_phone
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 logger = logging.getLogger(__name__)
@@ -126,12 +130,6 @@ async def process_inbound_call_async(
     3. Record inbound Call
     4. Return routing instructions for Asterisk
     """
-    from app.services.tracking_service import TrackingService
-    from app.services.lead_service import LeadService
-    from app.schemas.lead import LeadCreate
-    from app.models.call import Call, CallDirection
-    from app.utils.phone import normalize_phone
-
     try:
         caller = normalize_phone(payload.caller_number)
     except ValueError:

@@ -85,7 +85,7 @@ async def process_call_result_async(
 
     # Sync call result to Bitrix24 if this call has a bitrix_call_id
     from app.tasks.sync_tasks import sync_call_to_bitrix
-    if hasattr(call, 'bitrix_call_id') and call.bitrix_call_id:
+    if call.bitrix_call_id:
         sync_call_to_bitrix.apply_async(
             kwargs={
                 "call_id": call.id,
@@ -215,10 +215,6 @@ async def handle_bitrix_event_async(
     - ONCRMLEADADD: new lead in Bitrix -> create local lead
     Other events are gracefully ignored.
     """
-    from app.tasks.call_tasks import dial_lead
-    from app.services.lead_service import LeadService
-    from app.schemas.lead import LeadCreate
-
     event = payload.event
     fields = payload.data.get("FIELDS", {})
 
@@ -228,8 +224,6 @@ async def handle_bitrix_event_async(
         manager_id = fields.get("MANAGER_ID", "101")
 
         if phone and lead_bitrix_id:
-            from sqlalchemy import select
-            from app.models.lead import Lead
             result = await db.execute(
                 select(Lead).where(Lead.bitrix_id == lead_bitrix_id)
             )
@@ -251,6 +245,12 @@ async def handle_bitrix_event_async(
                 f"(bitrix={lead_bitrix_id}), manager={manager_id}"
             )
             return {"status": "ok", "action": "dial_queued", "lead_id": lead.id}
+        else:
+            logger.warning(
+                f"ONCRMLEADCALLADD missing phone or lead_id: "
+                f"phone={phone!r}, lead_bitrix_id={lead_bitrix_id!r}"
+            )
+            return {"status": "ok", "action": "ignored", "reason": "missing_fields"}
 
     elif event == "ONCRMLEADADD":
         bitrix_id = str(fields.get("ID", ""))

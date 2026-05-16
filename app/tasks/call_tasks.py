@@ -87,11 +87,16 @@ def scan_and_schedule_new_leads() -> None:
     when Bitrix24 integration provides real manager assignment.
     """
     async def _scan():
-        from sqlalchemy import select
+        from sqlalchemy import select, update
+        from sqlalchemy.dialects.postgresql import insert
         from app.models.lead import Lead
         async with AsyncSessionLocal() as db:
+            # SELECT FOR UPDATE SKIP LOCKED — atomic claim, prevents double-scheduling
             result = await db.execute(
-                select(Lead).where(Lead.status == LeadStatus.NEW).limit(50)
+                select(Lead)
+                .where(Lead.status == LeadStatus.NEW)
+                .limit(50)
+                .with_for_update(skip_locked=True)
             )
             new_leads = result.scalars().all()
             for lead in new_leads:

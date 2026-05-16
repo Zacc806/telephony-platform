@@ -8,6 +8,7 @@ celery_app = Celery(
     include=[
         "app.tasks.call_tasks",
         "app.tasks.notification_tasks",
+        "app.tasks.sync_tasks",
     ],
 )
 

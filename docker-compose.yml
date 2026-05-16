@@ -30,7 +30,8 @@ services:
     ports:
       - "5060:5060/udp"
       - "5060:5060/tcp"
-      - "5038:5038"
+      # AMI port - NOT exposed to host, only accessible within Docker network
+      # - "5038:5038"
       - "10000-10100:10000-10100/udp"
     volumes:
       - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf

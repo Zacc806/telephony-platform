@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,18 @@ from app.utils.phone import normalize_phone
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 logger = logging.getLogger(__name__)
+
+
+async def verify_webhook_secret(
+    x_webhook_secret: str | None = Header(default=None),
+) -> None:
+    """
+    Verify shared secret header for internal webhooks.
+    Skips check when WEBHOOK_SECRET is not configured (development mode).
+    """
+    from app.config import settings
+    if settings.webhook_secret and x_webhook_secret != settings.webhook_secret:
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
 
 
 class CallResultPayload(BaseModel):
@@ -111,6 +123,7 @@ async def process_call_result_async(
 async def call_result_webhook(
     payload: CallResultPayload,
     db: AsyncSession = Depends(get_db),
+    _: None = Depends(verify_webhook_secret),
 ):
     """
     Webhook from Asterisk/AMI: result of a completed call.
@@ -166,6 +179,15 @@ async def process_inbound_call_async(
     await db.commit()
 
     action = "existing_lead" if lead.is_duplicate else "queued"
+
+    # Trigger immediate auto-dial for new inbound leads (target: < 30 seconds)
+    if not lead.is_duplicate:
+        from app.tasks.call_tasks import dial_lead
+        dial_lead.apply_async(
+            kwargs={"lead_id": lead.id, "manager_extension": "101"},
+            countdown=0,
+        )
+
     logger.info(
         f"Inbound call: caller={caller}, channel={channel}, "
         f"lead_id={lead.id}, action={action}"
@@ -182,6 +204,7 @@ async def process_inbound_call_async(
 async def inbound_call_webhook(
     payload: InboundCallPayload,
     db: AsyncSession = Depends(get_db),
+    _: None = Depends(verify_webhook_secret),
 ):
     """
     Webhook from Asterisk: incoming call received on a tracking number.

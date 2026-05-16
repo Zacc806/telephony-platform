@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     ami_host: str = "asterisk"
     ami_port: int = 5038
     ami_username: str = "fastapi"
-    ami_secret: str = "amipassword"
+    ami_secret: str = ""  # REQUIRED: set via AMI_SECRET env var
     debug: bool = False
 
     # Bitrix24 integration
@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # Telegram Bot for supervisor alerts
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+
+    # Webhook security: shared secret for internal webhook calls
+    # Set this to a random string and configure the same in Asterisk AGI/ARI
+    webhook_secret: str = ""
 
 
 @lru_cache

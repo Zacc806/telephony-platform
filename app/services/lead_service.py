@@ -34,8 +34,9 @@ class LeadService:
                 existing.status = LeadStatus.NEW
                 existing.attempt_count = 0
                 existing.reject_reason = None
-                existing.assigned_manager_id = data.bitrix_id  # keep or update
                 existing.is_duplicate = False
+                if data.bitrix_id:
+                    existing.bitrix_id = data.bitrix_id
                 if data.source:
                     existing.source = data.source
                 if data.source_number:

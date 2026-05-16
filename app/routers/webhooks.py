@@ -180,3 +180,104 @@ async def inbound_call_webhook(
     except Exception as e:
         logger.error(f"inbound_call_webhook error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── BITRIX24 EVENTS ────────────────────────────────────────────────────────
+
+
+class BitrixEventPayload(BaseModel):
+    event: str
+    data: dict = {}
+    auth: dict = {}
+
+
+async def handle_bitrix_event_async(
+    payload: BitrixEventPayload,
+    db: AsyncSession,
+) -> dict:
+    """
+    Handle incoming events from Bitrix24.
+
+    Supported:
+    - ONCRMLEADCALLADD: call button pressed -> dial_lead
+    - ONCRMLEADADD: new lead in Bitrix -> create local lead
+    Other events are gracefully ignored.
+    """
+    from app.tasks.call_tasks import dial_lead
+    from app.services.lead_service import LeadService
+    from app.schemas.lead import LeadCreate
+
+    event = payload.event
+    fields = payload.data.get("FIELDS", {})
+
+    if event == "ONCRMLEADCALLADD":
+        lead_bitrix_id = fields.get("LEAD_ID")
+        phone = fields.get("PHONE")
+        manager_id = fields.get("MANAGER_ID", "101")
+
+        if phone and lead_bitrix_id:
+            from sqlalchemy import select
+            from app.models.lead import Lead
+            result = await db.execute(
+                select(Lead).where(Lead.bitrix_id == lead_bitrix_id)
+            )
+            lead = result.scalar_one_or_none()
+
+            if not lead:
+                lead_svc = LeadService(db)
+                lead = await lead_svc.create_lead(LeadCreate(
+                    phone=phone,
+                    bitrix_id=lead_bitrix_id,
+                ))
+
+            dial_lead.apply_async(
+                kwargs={"lead_id": lead.id, "manager_extension": manager_id},
+                countdown=0,
+            )
+            logger.info(
+                f"Bitrix call button: lead={lead.id} "
+                f"(bitrix={lead_bitrix_id}), manager={manager_id}"
+            )
+            return {"status": "ok", "action": "dial_queued", "lead_id": lead.id}
+
+    elif event == "ONCRMLEADADD":
+        bitrix_id = str(fields.get("ID", ""))
+        name = fields.get("NAME", "")
+        phone_list = fields.get("PHONE", [])
+        phone = phone_list[0].get("VALUE", "") if phone_list else ""
+        source = fields.get("SOURCE_ID", "bitrix")
+
+        if phone and bitrix_id:
+            lead_svc = LeadService(db)
+            try:
+                lead = await lead_svc.create_lead(LeadCreate(
+                    phone=phone,
+                    name=name,
+                    source=source,
+                    bitrix_id=bitrix_id,
+                ))
+                logger.info(f"Bitrix ONCRMLEADADD: local lead {lead.id} created")
+                return {"status": "ok", "action": "lead_synced", "lead_id": lead.id}
+            except Exception as e:
+                logger.warning(f"ONCRMLEADADD sync failed: {e}")
+                return {"status": "ok", "action": "lead_sync_failed"}
+
+    logger.debug(f"Bitrix event ignored: {event}")
+    return {"status": "ok", "action": "ignored"}
+
+
+@router.post("/bitrix")
+async def bitrix_webhook(
+    payload: BitrixEventPayload,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Webhook receiver for Bitrix24 events.
+    Register this URL in Bitrix24: Apps -> Webhooks -> Outgoing webhook.
+    Always returns 200 to prevent Bitrix retries on our errors.
+    """
+    try:
+        return await handle_bitrix_event_async(payload, db)
+    except Exception as e:
+        logger.error(f"bitrix_webhook error: {e}")
+        return {"status": "error", "detail": str(e)}

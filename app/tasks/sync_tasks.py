@@ -1,18 +1,10 @@
-import asyncio
 import logging
 from app.worker import celery_app
 from app.database import AsyncSessionLocal
 from app.config import settings
+from app.utils.async_utils import run_async
 
 logger = logging.getLogger(__name__)
-
-
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
 
 
 @celery_app.task(
@@ -57,7 +49,7 @@ def sync_call_to_bitrix(
                 await bitrix.close()
 
     try:
-        _run_async(_sync())
+        run_async(_sync())
     except Exception as exc:
         logger.error(f"sync_call_to_bitrix failed: {exc}")
         raise self.retry(exc=exc)
@@ -96,7 +88,7 @@ def push_lead_to_bitrix(self, lead_id: int) -> None:
                 await bitrix.close()
 
     try:
-        _run_async(_push())
+        run_async(_push())
     except Exception as exc:
         logger.error(f"push_lead_to_bitrix failed: {exc}")
         raise self.retry(exc=exc)

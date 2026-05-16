@@ -1,17 +1,9 @@
-import asyncio
 import logging
 from app.worker import celery_app
 from app.config import settings
+from app.utils.async_utils import run_async
 
 logger = logging.getLogger(__name__)
-
-
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
 
 
 async def send_whatsapp_notification(lead_id: int, phone: str) -> None:
@@ -44,7 +36,7 @@ async def send_whatsapp_notification(lead_id: int, phone: str) -> None:
 @celery_app.task(name="app.tasks.notification_tasks.send_whatsapp_task")
 def send_whatsapp_task(lead_id: int, phone: str) -> None:
     """Celery task: send WhatsApp follow-up after all call attempts exhausted."""
-    _run_async(send_whatsapp_notification(lead_id=lead_id, phone=phone))
+    run_async(send_whatsapp_notification(lead_id=lead_id, phone=phone))
 
 
 async def send_supervisor_alert_async(alert_type_value: str, **kwargs) -> None:
@@ -59,11 +51,8 @@ async def send_supervisor_alert_async(alert_type_value: str, **kwargs) -> None:
         logger.warning(f"Unknown alert type: {alert_type_value}")
         return
 
-    whatsapp = WhatsAppClient(
-        token=settings.whatsapp_token,
-        phone_id=settings.whatsapp_phone_id,
-        from_number=settings.whatsapp_from_number,
-    )
+    # No-op WhatsApp client (unconfigured = skips all sends)
+    whatsapp = WhatsAppClient(token="", phone_id="", from_number="")
     telegram = TelegramClient(
         bot_token=settings.telegram_bot_token,
         chat_id=settings.telegram_chat_id,
@@ -72,8 +61,8 @@ async def send_supervisor_alert_async(alert_type_value: str, **kwargs) -> None:
     try:
         await svc.send_telegram_alert(alert_type, **kwargs)
     finally:
-        await whatsapp.close()
         await telegram.close()
+        # No need to close whatsapp — it was never opened (no HTTP connections)
 
 
 @celery_app.task(name="app.tasks.notification_tasks.send_telegram_alert")
@@ -85,4 +74,4 @@ def send_telegram_alert(alert_type: str, **kwargs) -> None:
       send_telegram_alert.delay("sip_failure")
       send_telegram_alert.delay("manager_offline", manager_id="101", leads_reassigned=3)
     """
-    _run_async(send_supervisor_alert_async(alert_type, **kwargs))
+    run_async(send_supervisor_alert_async(alert_type, **kwargs))

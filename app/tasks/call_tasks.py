@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import app.services.ami as ami_module
 from app.worker import celery_app
@@ -6,6 +5,7 @@ from app.database import AsyncSessionLocal
 from app.services.ami import AmiService, connect_ami
 from app.services.lead_service import LeadService
 from app.models.lead import LeadStatus
+from app.utils.async_utils import run_async
 
 logger = logging.getLogger(__name__)
 
@@ -15,15 +15,6 @@ NON_CALLABLE_STATUSES = {
     LeadStatus.UNAVAILABLE.value,
     LeadStatus.MESSENGER.value,
 }
-
-
-def _run_async(coro):
-    """Run an async coroutine from a sync Celery task."""
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
 
 
 async def execute_call(lead_id: int, manager_extension: str) -> None:
@@ -73,7 +64,7 @@ async def execute_call(lead_id: int, manager_extension: str) -> None:
 def dial_lead(self, lead_id: int, manager_extension: str = "101") -> None:
     """Celery task: call a lead. Auto-retries up to 3 times on AMI error."""
     try:
-        _run_async(execute_call(lead_id=lead_id, manager_extension=manager_extension))
+        run_async(execute_call(lead_id=lead_id, manager_extension=manager_extension))
     except Exception as exc:
         logger.error(f"dial_lead failed for lead {lead_id}: {exc}")
         raise self.retry(exc=exc)
@@ -122,4 +113,4 @@ def scan_and_schedule_new_leads() -> None:
                 f"scan_and_schedule_new_leads: {len(new_leads)} leads scheduled"
             )
 
-    _run_async(_scan())
+    run_async(_scan())

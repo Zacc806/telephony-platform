@@ -70,14 +70,16 @@ services:
 
   beat:
     build: .
-    command: celery -A app.worker.celery_app beat --loglevel=info
+    command: celery -A app.worker.celery_app beat --loglevel=info --schedule=/beat/celerybeat-schedule
     env_file:
       - .env
     depends_on:
       - worker
     volumes:
       - ./app:/app/app
+      - beat_schedule:/beat
 
 volumes:
   postgres_data:
   asterisk_recordings:
+  beat_schedule:

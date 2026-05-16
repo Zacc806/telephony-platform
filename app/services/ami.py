@@ -2,6 +2,7 @@ import asyncio
 import logging
 from panoramisk import Manager
 from app.config import settings
+from app.utils.phone import normalize_phone
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +39,7 @@ class AmiService:
         self._manager = ami_manager
 
     def _normalize_phone(self, phone: str) -> str:
-        """Normalize phone to 7XXXXXXXXXX format."""
-        phone = phone.strip().replace("+", "").replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-        if phone.startswith("8") and len(phone) == 11:
-            phone = "7" + phone[1:]
-        if len(phone) == 10:
-            phone = "7" + phone
-        if not (phone.isdigit() and len(phone) == 11 and phone.startswith("7")):
-            raise ValueError(f"Invalid phone number after normalization: '{phone}' (expected 11 digits starting with 7)")
-        return phone
+        return normalize_phone(phone)
 
     async def originate_call(
         self,

@@ -35,11 +35,18 @@ async def dial(
     await db.commit()
     await db.refresh(call)
 
-    result = await ami.originate_call(
-        phone=lead.phone,
-        manager_extension=data.manager_extension,
-        lead_id=lead.id,
-    )
+    try:
+        result = await ami.originate_call(
+            phone=lead.phone,
+            manager_extension=data.manager_extension,
+            lead_id=lead.id,
+        )
+    except Exception as e:
+        # AMI failed — clean up the orphaned Call record
+        await db.delete(call)
+        await db.commit()
+        logger.error(f"AMI originate failed for lead {lead.id}: {e}")
+        raise HTTPException(status_code=503, detail=f"Call initiation failed: {str(e)}")
 
     await lead_service.increment_attempt(lead.id)
 

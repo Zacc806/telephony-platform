@@ -13,20 +13,38 @@ class LeadService:
 
     async def create_lead(self, data: LeadCreate) -> Lead:
         """
-        Create lead with duplicate detection per business rules:
-        - IN_PROGRESS / MEETING / SCHEDULED → return existing (mark as duplicate)
-        - REJECTED / UNAVAILABLE → create new (client may have reconsidered)
+        Create or reactivate a lead.
+
+        Duplicate rules (per business regulation):
+        - IN_PROGRESS / MEETING / SCHEDULED → return existing, mark as duplicate
+        - REJECTED / UNAVAILABLE → reactivate existing lead (reset to NEW)
+        - No existing lead → create new
         """
         existing = await self._find_by_phone(data.phone)
 
-        if existing and existing.status in (
-            LeadStatus.IN_PROGRESS, LeadStatus.MEETING, LeadStatus.SCHEDULED
-        ):
-            logger.info(f"Duplicate lead: phone={data.phone}, existing_id={existing.id}")
-            existing.is_duplicate = True
-            await self._db.commit()
-            return existing
+        if existing:
+            if existing.status in (LeadStatus.IN_PROGRESS, LeadStatus.MEETING, LeadStatus.SCHEDULED):
+                logger.info(f"Duplicate lead in active status: phone={data.phone}, existing_id={existing.id}")
+                existing.is_duplicate = True
+                await self._db.commit()
+                return existing
 
+            if existing.status in (LeadStatus.REJECTED, LeadStatus.UNAVAILABLE):
+                logger.info(f"Reactivating lead: phone={data.phone}, id={existing.id}, prev_status={existing.status}")
+                existing.status = LeadStatus.NEW
+                existing.attempt_count = 0
+                existing.reject_reason = None
+                existing.assigned_manager_id = data.bitrix_id  # keep or update
+                existing.is_duplicate = False
+                if data.source:
+                    existing.source = data.source
+                if data.source_number:
+                    existing.source_number = data.source_number
+                await self._db.commit()
+                await self._db.refresh(existing)
+                return existing
+
+        # No existing lead — create fresh
         lead = Lead(
             phone=data.phone,
             name=data.name,
@@ -72,6 +90,6 @@ class LeadService:
 
     async def _find_by_phone(self, phone: str) -> Lead | None:
         result = await self._db.execute(
-            select(Lead).where(Lead.phone == phone).order_by(Lead.created_at.desc())
+            select(Lead).where(Lead.phone == phone).order_by(Lead.created_at.desc()).limit(1)
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()

@@ -1,6 +1,7 @@
 from datetime import datetime
 from pydantic import BaseModel, field_validator
 from app.models.lead import LeadStatus
+from app.utils.phone import normalize_phone
 
 
 class LeadCreate(BaseModel):
@@ -12,15 +13,11 @@ class LeadCreate(BaseModel):
 
     @field_validator("phone")
     @classmethod
-    def normalize_phone(cls, v: str) -> str:
-        phone = v.strip().replace("+", "").replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-        if phone.startswith("8") and len(phone) == 11:
-            phone = "7" + phone[1:]
-        if len(phone) == 10:
-            phone = "7" + phone
-        if not (phone.isdigit() and len(phone) == 11 and phone.startswith("7")):
-            raise ValueError(f"Invalid phone: {v}")
-        return phone
+    def normalize_phone_field(cls, v: str) -> str:
+        try:
+            return normalize_phone(v)
+        except ValueError as e:
+            raise ValueError(str(e))
 
 
 class LeadResponse(BaseModel):
@@ -28,6 +25,7 @@ class LeadResponse(BaseModel):
     phone: str
     name: str | None
     source: str | None
+    source_number: str | None  # added
     status: LeadStatus
     attempt_count: int
     assigned_manager_id: str | None

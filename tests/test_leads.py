@@ -21,7 +21,7 @@ def mock_db():
 async def test_create_lead_new(mock_db):
     """New lead is created with status NEW when no duplicate exists."""
     mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None
+    mock_result.scalars.return_value.first.return_value = None
     mock_db.execute.return_value = mock_result
 
     service = LeadService(mock_db)
@@ -46,7 +46,7 @@ async def test_create_lead_duplicate_in_progress_returns_existing(mock_db):
     existing.is_duplicate = False
 
     mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = existing
+    mock_result.scalars.return_value.first.return_value = existing
     mock_db.execute.return_value = mock_result
 
     service = LeadService(mock_db)
@@ -58,21 +58,28 @@ async def test_create_lead_duplicate_in_progress_returns_existing(mock_db):
 
 
 @pytest.mark.asyncio
-async def test_create_lead_duplicate_rejected_creates_new(mock_db):
-    """Duplicate with REJECTED status creates a new lead (client may have changed mind)."""
+async def test_create_lead_rejected_reactivates_existing(mock_db):
+    """Duplicate with REJECTED status reactivates the lead (resets to NEW)."""
     existing = Lead()
     existing.id = 1
     existing.phone = "77011234567"
     existing.status = LeadStatus.REJECTED
+    existing.attempt_count = 3
+    existing.reject_reason = "Не интересно"
 
     mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = existing
+    mock_result.scalars.return_value.first.return_value = existing
     mock_db.execute.return_value = mock_result
 
     service = LeadService(mock_db)
-    await service.create_lead(LeadCreate(phone="77011234567"))
+    result = await service.create_lead(LeadCreate(phone="77011234567"))
 
-    mock_db.add.assert_called_once()
+    # Should NOT create new lead
+    mock_db.add.assert_not_called()
+    # Should reset status to NEW
+    assert existing.status == LeadStatus.NEW
+    assert existing.attempt_count == 0
+    assert existing.reject_reason is None
 
 
 @pytest.mark.asyncio

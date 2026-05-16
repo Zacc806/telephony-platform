@@ -70,9 +70,20 @@ async def test_execute_call_skips_rejected_lead():
 
 
 @pytest.mark.asyncio
-async def test_send_whatsapp_notification_logs():
-    """send_whatsapp_notification logs the stub message."""
-    with patch("app.tasks.notification_tasks.logger") as mock_logger:
+async def test_send_whatsapp_notification_calls_service():
+    """send_whatsapp_notification calls NotificationService.send_lead_whatsapp."""
+    with patch("app.clients.whatsapp.WhatsAppClient") as MockWA, \
+         patch("app.clients.telegram.TelegramClient") as MockTG, \
+         patch("app.services.notification_service.NotificationService") as MockSvc:
+
+        mock_svc = MockSvc.return_value
+        mock_svc.send_lead_whatsapp = AsyncMock()
+        MockWA.return_value.close = AsyncMock()
+        MockTG.return_value.close = AsyncMock()
+
         from app.tasks.notification_tasks import send_whatsapp_notification
         await send_whatsapp_notification(lead_id=1, phone="77011234567")
-    mock_logger.info.assert_called()
+
+    mock_svc.send_lead_whatsapp.assert_awaited_once_with(
+        phone="77011234567", lead_id=1
+    )

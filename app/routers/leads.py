@@ -3,15 +3,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.schemas.lead import LeadCreate, LeadResponse, LeadStatusUpdate
 from app.services.lead_service import LeadService
+from app.tasks.call_tasks import dial_lead
 
 router = APIRouter(prefix="/leads", tags=["leads"])
 
 
 @router.post("/", response_model=LeadResponse, status_code=201)
 async def create_lead(data: LeadCreate, db: AsyncSession = Depends(get_db)):
-    """Create a new lead. Checks for duplicates by phone number."""
+    """Create a new lead and immediately schedule the first call attempt."""
     service = LeadService(db)
-    return await service.create_lead(data)
+    lead = await service.create_lead(data)
+
+    # Schedule only if not a duplicate in an active status
+    if not lead.is_duplicate:
+        dial_lead.apply_async(
+            kwargs={"lead_id": lead.id, "manager_extension": "101"},
+            countdown=0,
+        )
+
+    return lead
 
 
 @router.get("/{lead_id}", response_model=LeadResponse)

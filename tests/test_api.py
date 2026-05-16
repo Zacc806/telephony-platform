@@ -44,7 +44,8 @@ async def test_health_endpoint():
 @pytest.mark.asyncio
 async def test_create_lead_returns_201(mock_lead):
     from app.main import app
-    with patch("app.routers.leads.LeadService") as MockService:
+    with patch("app.routers.leads.LeadService") as MockService, \
+         patch("app.routers.leads.dial_lead") as mock_dial:
         instance = MockService.return_value
         instance.create_lead = AsyncMock(return_value=mock_lead)
 
@@ -69,3 +70,23 @@ async def test_get_lead_not_found():
             resp = await client.get("/leads/999")
 
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_create_lead_schedules_call_when_not_duplicate(mock_lead):
+    from app.main import app
+    with patch("app.routers.leads.LeadService") as MockService, \
+         patch("app.routers.leads.dial_lead") as mock_dial:
+        instance = MockService.return_value
+        mock_lead.is_duplicate = False
+        instance.create_lead = AsyncMock(return_value=mock_lead)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post("/leads/", json={
+                "phone": "77011234567",
+                "name": "Иван",
+                "source": "instagram",
+            })
+
+    assert resp.status_code == 201
+    mock_dial.apply_async.assert_called_once()

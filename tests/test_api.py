@@ -74,6 +74,48 @@ async def test_get_lead_not_found():
 
 
 @pytest.mark.asyncio
+async def test_update_status_to_scheduled_triggers_dial():
+    """Setting status=SCHEDULED with scheduled_at triggers dial_lead task."""
+    from app.main import app
+    from datetime import datetime, timezone, timedelta
+
+    future_time = (datetime.now(timezone.utc) + timedelta(hours=6)).isoformat()
+
+    with patch("app.routers.leads.LeadService") as MockService, \
+         patch("app.routers.leads.dial_lead") as mock_dial:
+
+        mock_lead = MagicMock()
+        mock_lead.id = 1
+        mock_lead.phone = "77011234567"
+        mock_lead.name = "Иван"
+        mock_lead.source = "instagram"
+        mock_lead.source_number = None
+        mock_lead.status = "scheduled"
+        mock_lead.attempt_count = 1
+        mock_lead.assigned_manager_id = "101"
+        mock_lead.bitrix_id = None
+        mock_lead.scheduled_at = future_time
+        mock_lead.is_duplicate = False
+        mock_lead.created_at = datetime.now(timezone.utc)
+        mock_lead.updated_at = datetime.now(timezone.utc)
+
+        instance = MockService.return_value
+        instance.update_status = AsyncMock(return_value=mock_lead)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+            resp = await c.patch("/leads/1/status", json={
+                "status": "scheduled",
+                "scheduled_at": future_time,
+            })
+
+    assert resp.status_code == 200
+    mock_dial.apply_async.assert_called_once()
+    # Verify countdown > 0 (scheduled in future)
+    call_kwargs = mock_dial.apply_async.call_args[1]
+    assert call_kwargs["countdown"] > 0
+
+
+@pytest.mark.asyncio
 async def test_create_lead_schedules_call_when_not_duplicate(mock_lead):
     from app.main import app
     with patch("app.routers.leads.LeadService") as MockService, \

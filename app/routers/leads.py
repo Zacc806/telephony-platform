@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone
 from app.database import get_db
 from app.schemas.lead import LeadCreate, LeadResponse, LeadStatusUpdate
+from app.models.lead import LeadStatus
 from app.services.lead_service import LeadService
 from app.tasks.call_tasks import dial_lead
 from app.tasks.sync_tasks import push_lead_to_bitrix
@@ -47,4 +49,17 @@ async def update_lead_status(
     lead = await service.update_status(lead_id, update)
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Schedule callback if manager set a specific callback time
+    if update.status == LeadStatus.SCHEDULED and update.scheduled_at:
+        now = datetime.now(timezone.utc)
+        delay_seconds = max(0, int((update.scheduled_at - now).total_seconds()))
+        dial_lead.apply_async(
+            kwargs={
+                "lead_id": lead.id,
+                "manager_extension": lead.assigned_manager_id or "101",
+            },
+            countdown=delay_seconds,
+        )
+
     return lead

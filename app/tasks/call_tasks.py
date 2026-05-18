@@ -113,4 +113,40 @@ def scan_and_schedule_new_leads() -> None:
                 f"scan_and_schedule_new_leads: {len(new_leads)} leads scheduled"
             )
 
+    async def _scan_scheduled():
+        """Pick up SCHEDULED leads where scheduled_at has passed."""
+        from sqlalchemy import select
+        from app.models.lead import Lead
+        from datetime import datetime, timezone
+        async with AsyncSessionLocal() as db:
+            now = datetime.now(timezone.utc)
+            result = await db.execute(
+                select(Lead)
+                .where(
+                    Lead.status == LeadStatus.SCHEDULED,
+                    Lead.scheduled_at <= now,
+                    Lead.scheduled_at.isnot(None),
+                )
+                .with_for_update(skip_locked=True)
+                .limit(20)
+            )
+            overdue_leads = result.scalars().all()
+            for lead in overdue_leads:
+                lead.status = LeadStatus.IN_PROGRESS
+                dial_lead.apply_async(
+                    kwargs={
+                        "lead_id": lead.id,
+                        "manager_extension": lead.assigned_manager_id or "101",
+                    },
+                    countdown=0,
+                )
+                logger.info(
+                    f"Scheduled callback triggered for lead {lead.id} "
+                    f"(was due at {lead.scheduled_at})"
+                )
+            await db.commit()
+            if overdue_leads:
+                logger.info(f"scan_scheduled: {len(overdue_leads)} overdue callbacks dispatched")
+
     run_async(_scan())
+    run_async(_scan_scheduled())  # also handle overdue scheduled callbacks

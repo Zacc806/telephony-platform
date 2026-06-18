@@ -1,6 +1,7 @@
 from datetime import datetime
 from pydantic import BaseModel, field_validator
 from app.models.lead import LeadStatus
+from app.models.funnel import FunnelStage
 from app.utils.phone import normalize_phone
 
 
@@ -27,6 +28,7 @@ class LeadResponse(BaseModel):
     source: str | None
     source_number: str | None  # added
     status: LeadStatus
+    funnel_stage: FunnelStage
     attempt_count: int
     assigned_manager_id: str | None
     bitrix_id: str | None
@@ -40,6 +42,7 @@ class LeadResponse(BaseModel):
 
 class LeadStatusUpdate(BaseModel):
     status: LeadStatus
+    funnel_stage: FunnelStage | None = None
     reject_reason: str | None = None
     scheduled_at: datetime | None = None
     assigned_manager_id: str | None = None

@@ -21,6 +21,7 @@ def mock_lead():
     lead.source = "instagram"
     lead.source_number = None
     lead.status = "new"
+    lead.funnel_stage = "R0"
     lead.attempt_count = 0
     lead.assigned_manager_id = None
     lead.bitrix_id = None
@@ -91,6 +92,7 @@ async def test_update_status_to_scheduled_triggers_dial():
         mock_lead.source = "instagram"
         mock_lead.source_number = None
         mock_lead.status = "scheduled"
+        mock_lead.funnel_stage = "R0"
         mock_lead.attempt_count = 1
         mock_lead.assigned_manager_id = "101"
         mock_lead.bitrix_id = None

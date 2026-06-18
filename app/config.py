@@ -33,6 +33,26 @@ class Settings(BaseSettings):
     # Set this to a random string and configure the same in Asterisk AGI/ARI
     webhook_secret: str = ""
 
+    # Management API auth: shared secret sent in the X-API-Key header.
+    # Required in production (DEBUG=false); when empty in DEBUG mode auth is
+    # skipped for local development.
+    api_key: str = ""
+
+    # Bitrix24 outgoing-webhook auth: the application_token Bitrix includes in
+    # the event payload's `auth` block. Required in production.
+    bitrix_application_token: str = ""
+
+    # CORS: comma-separated list of allowed origins for browser clients.
+    # Empty = no cross-origin access (default; safe for a backend service).
+    cors_origins: str = ""
+
+    # Rate limiting: max requests per client IP per minute (0 = disabled).
+    # Fails open if Redis is unavailable.
+    rate_limit_per_minute: int = 300
+
+    # Sentry DSN for error tracking (optional; disabled when empty).
+    sentry_dsn: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

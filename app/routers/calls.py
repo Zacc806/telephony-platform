@@ -1,3 +1,4 @@
+import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
@@ -26,10 +27,14 @@ async def dial(
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
+    # Correlation token echoed back by the dialplan to /webhooks/call-result
+    # (see AmiService.originate_call / asterisk [autodialer] context).
+    call_token = uuid.uuid4().hex
     call = Call(
         lead_id=lead.id,
         manager_id=data.manager_extension,
         direction=CallDirection.OUTBOUND,
+        asterisk_unique_id=call_token,
     )
     db.add(call)
     await db.commit()
@@ -40,13 +45,14 @@ async def dial(
             phone=lead.phone,
             manager_extension=data.manager_extension,
             lead_id=lead.id,
+            call_token=call_token,
         )
     except Exception as e:
         # AMI failed — clean up the orphaned Call record
         await db.delete(call)
         await db.commit()
         logger.error(f"AMI originate failed for lead {lead.id}: {e}")
-        raise HTTPException(status_code=503, detail=f"Call initiation failed: {str(e)}")
+        raise HTTPException(status_code=503, detail="Call initiation failed.")
 
     await lead_service.increment_attempt(lead.id)
 

@@ -14,6 +14,8 @@ from app.services.tracking_service import TrackingService
 from app.tasks.call_tasks import dial_lead
 from app.tasks.notification_tasks import send_whatsapp_task
 from app.utils.phone import normalize_phone
+from app.config import settings
+from app.security import constant_time_eq
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 logger = logging.getLogger(__name__)
@@ -23,11 +25,20 @@ async def verify_webhook_secret(
     x_webhook_secret: str | None = Header(default=None),
 ) -> None:
     """
-    Verify shared secret header for internal webhooks.
-    Skips check when WEBHOOK_SECRET is not configured (development mode).
+    Verify the shared secret header for internal webhooks.
+
+    Fails closed: when WEBHOOK_SECRET is unset the webhook is rejected in
+    production and only allowed when DEBUG is true (local development).
     """
-    from app.config import settings
-    if settings.webhook_secret and x_webhook_secret != settings.webhook_secret:
+    if not settings.webhook_secret:
+        if settings.debug:
+            return
+        logger.error("WEBHOOK_SECRET is not configured; rejecting webhook. Set WEBHOOK_SECRET.")
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook authentication is not configured.",
+        )
+    if not constant_time_eq(x_webhook_secret, settings.webhook_secret):
         raise HTTPException(status_code=401, detail="Invalid webhook secret")
 
 
@@ -73,6 +84,8 @@ async def process_call_result_async(
     action = await svc.process_result(
         lead=lead, call=call, now=datetime.now(timezone.utc)
     )
+    if action.log is not None:
+        db.add(action.log)
     await db.commit()
 
     if action.schedule_next_call:
@@ -96,7 +109,7 @@ async def process_call_result_async(
         logger.info(f"Scheduled WhatsApp for lead {lead.id}")
 
     # Sync call result to Bitrix24 if this call has a bitrix_call_id
-    from app.tasks.sync_tasks import sync_call_to_bitrix
+    from app.tasks.sync_tasks import sync_call_to_bitrix, push_lead_to_bitrix
     if call.bitrix_call_id:
         sync_call_to_bitrix.apply_async(
             kwargs={
@@ -105,6 +118,19 @@ async def process_call_result_async(
                 "recording_url": call.recording_path,
             },
             countdown=0,
+        )
+
+    # Push the lead's new funnel stage to Bitrix24 when the engine advanced it
+    # (only for leads already mirrored in Bitrix).
+    if action.funnel_changed and lead.bitrix_id:
+        push_lead_to_bitrix.apply_async(
+            kwargs={"lead_id": lead.id},
+            countdown=0,
+        )
+        logger.info(
+            f"Lead {lead.id} funnel -> "
+            f"{action.to_funnel_stage.value if action.to_funnel_stage else None}, "
+            f"syncing to Bitrix"
         )
 
     return {
@@ -214,7 +240,7 @@ async def inbound_call_webhook(
         return await process_inbound_call_async(payload, db)
     except Exception as e:
         logger.error(f"inbound_call_webhook error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal error processing inbound call.")
 
 
 # ── BITRIX24 EVENTS ────────────────────────────────────────────────────────
@@ -224,6 +250,20 @@ class BitrixEventPayload(BaseModel):
     event: str
     data: dict = {}
     auth: dict = {}
+
+
+def verify_bitrix_token(payload: "BitrixEventPayload") -> bool:
+    """
+    Validate the application_token Bitrix24 includes in outgoing-webhook
+    payloads. Fails closed: when BITRIX_APPLICATION_TOKEN is unset the request
+    is rejected in production and only accepted when DEBUG is true.
+    """
+    if not settings.bitrix_application_token:
+        return settings.debug
+    return constant_time_eq(
+        payload.auth.get("application_token"),
+        settings.bitrix_application_token,
+    )
 
 
 async def handle_bitrix_event_async(
@@ -311,8 +351,12 @@ async def bitrix_webhook(
     Register this URL in Bitrix24: Apps -> Webhooks -> Outgoing webhook.
     Always returns 200 to prevent Bitrix retries on our errors.
     """
+    if not verify_bitrix_token(payload):
+        # Return 200 so Bitrix does not enter a retry storm, but do nothing.
+        logger.warning("Bitrix webhook rejected: invalid or missing application_token")
+        return {"status": "error", "detail": "unauthorized"}
     try:
         return await handle_bitrix_event_async(payload, db)
     except Exception as e:
         logger.error(f"bitrix_webhook error: {e}")
-        return {"status": "error", "detail": str(e)}
+        return {"status": "error", "detail": "internal_error"}

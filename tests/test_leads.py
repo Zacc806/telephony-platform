@@ -74,8 +74,9 @@ async def test_create_lead_rejected_reactivates_existing(mock_db):
     service = LeadService(mock_db)
     result = await service.create_lead(LeadCreate(phone="77011234567"))
 
-    # Should NOT create new lead
-    mock_db.add.assert_not_called()
+    # Should NOT create a new Lead (an audit-log row may be added, but no Lead)
+    for call in mock_db.add.call_args_list:
+        assert not isinstance(call[0][0], Lead)
     # Should reset status to NEW
     assert existing.status == LeadStatus.NEW
     assert existing.attempt_count == 0

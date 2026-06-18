@@ -1,7 +1,7 @@
 """add tracking_numbers table
 
 Revision ID: 2b12d41ec11d
-Revises: 
+Revises: e3f1a2b4c5d6
 Create Date: 2026-05-16 12:33:42.743576
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = '2b12d41ec11d'
-down_revision: Union[str, Sequence[str], None] = None
+down_revision: Union[str, Sequence[str], None] = 'e3f1a2b4c5d6'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

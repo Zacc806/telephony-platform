@@ -1,0 +1,5 @@
+# TLS private keys/certs — never commit
+*.pem
+*.key
+*.crt
+!.gitkeep

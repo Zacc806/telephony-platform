@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 
 @pytest.mark.asyncio
@@ -22,6 +22,7 @@ async def test_execute_call_invokes_ami():
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
         mock_session.__aexit__ = AsyncMock(return_value=None)
+        mock_session.add = MagicMock()  # AsyncSession.add is sync
         mock_session_cls.return_value = mock_session
 
         mock_lead_svc = mock_lead_svc_cls.return_value
@@ -35,11 +36,15 @@ async def test_execute_call_invokes_ami():
         from app.tasks.call_tasks import execute_call
         await execute_call(lead_id=1, manager_extension="101")
 
+    # A correlation token is generated per call and handed to the dialplan.
     mock_ami.originate_call.assert_awaited_once_with(
         phone="77011234567",
         manager_extension="101",
         lead_id=1,
+        call_token=ANY,
     )
+    # The outbound Call row is created (keyed by that token) before originating.
+    mock_session.add.assert_called_once()
 
 
 @pytest.mark.asyncio

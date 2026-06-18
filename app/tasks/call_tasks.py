@@ -1,9 +1,11 @@
 import logging
+import uuid
 import app.services.ami as ami_module
 from app.worker import celery_app
 from app.database import AsyncSessionLocal
 from app.services.ami import AmiService, connect_ami
 from app.services.lead_service import LeadService
+from app.models.call import Call, CallDirection
 from app.models.lead import LeadStatus
 from app.utils.async_utils import run_async
 
@@ -42,15 +44,34 @@ async def execute_call(lead_id: int, manager_extension: str) -> None:
 
         ami = AmiService(ami_module.manager)
 
+        # Create the Call row up front, keyed by a correlation token we hand to
+        # the dialplan as CALL_TOKEN. Asterisk echoes it back to
+        # /webhooks/call-result as asterisk_unique_id, which is how the result
+        # gets matched to this row (and the next dial scheduled).
+        call_token = uuid.uuid4().hex
+        call = Call(
+            lead_id=lead_id,
+            manager_id=manager_extension,
+            direction=CallDirection.OUTBOUND,
+            asterisk_unique_id=call_token,
+        )
+        db.add(call)
+        await db.commit()
+
         try:
             result = await ami.originate_call(
                 phone=lead.phone,
                 manager_extension=manager_extension,
                 lead_id=lead_id,
+                call_token=call_token,
             )
             await lead_svc.increment_attempt(lead_id)
             logger.info(f"Call initiated for lead {lead_id}: {result}")
         except Exception as e:
+            # Originate failed — drop the orphaned Call row so no dangling
+            # result-less call lingers, then let dial_lead retry.
+            await db.delete(call)
+            await db.commit()
             logger.error(f"AMI originate failed for lead {lead_id}: {e}")
             raise
 
@@ -81,6 +102,8 @@ def scan_and_schedule_new_leads() -> None:
         from sqlalchemy import select, update
         from sqlalchemy.dialects.postgresql import insert
         from app.models.lead import Lead
+        from app.models.transition_log import LeadTransitionLog
+        from app.models.transition_rule import TriggerType
         async with AsyncSessionLocal() as db:
             # SELECT FOR UPDATE SKIP LOCKED — atomic claim, prevents double-scheduling
             result = await db.execute(
@@ -91,6 +114,13 @@ def scan_and_schedule_new_leads() -> None:
             )
             new_leads = result.scalars().all()
             for lead in new_leads:
+                db.add(LeadTransitionLog(
+                    lead_id=lead.id,
+                    from_status=LeadStatus.NEW,
+                    to_status=LeadStatus.IN_PROGRESS,
+                    trigger_type=TriggerType.SCAN,
+                    details={"source": "scan_new"},
+                ))
                 lead.status = LeadStatus.IN_PROGRESS
                 dial_lead.apply_async(
                     kwargs={"lead_id": lead.id, "manager_extension": "101"},
@@ -117,6 +147,8 @@ def scan_and_schedule_new_leads() -> None:
         """Pick up SCHEDULED leads where scheduled_at has passed."""
         from sqlalchemy import select
         from app.models.lead import Lead
+        from app.models.transition_log import LeadTransitionLog
+        from app.models.transition_rule import TriggerType
         from datetime import datetime, timezone
         async with AsyncSessionLocal() as db:
             now = datetime.now(timezone.utc)
@@ -132,6 +164,13 @@ def scan_and_schedule_new_leads() -> None:
             )
             overdue_leads = result.scalars().all()
             for lead in overdue_leads:
+                db.add(LeadTransitionLog(
+                    lead_id=lead.id,
+                    from_status=LeadStatus.SCHEDULED,
+                    to_status=LeadStatus.IN_PROGRESS,
+                    trigger_type=TriggerType.SCAN,
+                    details={"source": "scan_scheduled"},
+                ))
                 lead.status = LeadStatus.IN_PROGRESS
                 dial_lead.apply_async(
                     kwargs={

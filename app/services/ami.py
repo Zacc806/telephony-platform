@@ -46,12 +46,23 @@ class AmiService:
         phone: str,
         manager_extension: str,
         lead_id: int,
+        call_token: str | None = None,
     ) -> dict:
         """
         Initiate outbound call.
         Asterisk first rings the manager, then bridges to client.
+
+        ``call_token`` is passed to the dialplan as the ``CALL_TOKEN`` channel
+        variable. The ``[autodialer]`` context echoes it back to
+        ``/webhooks/call-result`` as ``asterisk_unique_id`` so the result can be
+        matched to the ``Call`` row the caller created with the same token.
         """
         phone = self._normalize_phone(phone)
+        # AMI Originate splits the Variable header on commas into separate
+        # channel variables, so LEAD_ID and CALL_TOKEN ride in one header.
+        variables = f"LEAD_ID={lead_id}"
+        if call_token:
+            variables += f",CALL_TOKEN={call_token}"
         action = {
             "Action": "Originate",
             "Channel": f"SIP/manager_{manager_extension}",
@@ -60,7 +71,7 @@ class AmiService:
             "Priority": "1",
             "Timeout": "30000",
             "CallerID": f"Lead {lead_id} <{phone}>",
-            "Variable": f"LEAD_ID={lead_id}",
+            "Variable": variables,
             "Async": "true",
         }
         result = await self._manager.send_action(action)

@@ -1,3 +1,5 @@
+# Template — rendered to sip.conf by scripts/render_asterisk_config.sh.
+# Do NOT put real secrets here; values come from environment variables (.env).
 [general]
 context = default
 allowoverlap = no
@@ -12,11 +14,11 @@ qualify = yes
 ; SIP-транк Freedom (реальные звонки)
 [freedom-trunk]
 type = peer
-host = sip.freedom.kz        ; заменить на реальный хост Freedom
-username = YOUR_SIP_USER     ; заменить
-secret = YOUR_SIP_PASS       ; заменить
-fromuser = YOUR_SIP_USER
-fromdomain = sip.freedom.kz
+host = ${SIP_TRUNK_HOST}
+username = ${SIP_TRUNK_USERNAME}
+secret = ${SIP_TRUNK_PASSWORD}
+fromuser = ${SIP_TRUNK_USERNAME}
+fromdomain = ${SIP_TRUNK_HOST}
 insecure = port,invite
 context = from-trunk
 dtmfmode = rfc2833
@@ -27,7 +29,7 @@ allow = alaw
 ; Manager endpoints — one per agent (8 total)
 [manager_101]
 type = friend
-secret = manager101pass
+secret = ${MANAGER_101_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -38,7 +40,7 @@ qualify = yes
 
 [manager_102]
 type = friend
-secret = manager102pass
+secret = ${MANAGER_102_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -49,7 +51,7 @@ qualify = yes
 
 [manager_103]
 type = friend
-secret = manager103pass
+secret = ${MANAGER_103_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -60,7 +62,7 @@ qualify = yes
 
 [manager_104]
 type = friend
-secret = manager104pass
+secret = ${MANAGER_104_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -71,7 +73,7 @@ qualify = yes
 
 [manager_105]
 type = friend
-secret = manager105pass
+secret = ${MANAGER_105_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -82,7 +84,7 @@ qualify = yes
 
 [manager_106]
 type = friend
-secret = manager106pass
+secret = ${MANAGER_106_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -93,7 +95,7 @@ qualify = yes
 
 [manager_107]
 type = friend
-secret = manager107pass
+secret = ${MANAGER_107_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833
@@ -104,7 +106,7 @@ qualify = yes
 
 [manager_108]
 type = friend
-secret = manager108pass
+secret = ${MANAGER_108_SECRET}
 context = from-internal
 host = dynamic
 dtmfmode = rfc2833

@@ -83,3 +83,45 @@ Tests mock all external I/O — there is no test DB, Redis, or Asterisk. The pat
 - Auth: management routers require the `X-API-Key` header (`app/security.py`); webhooks use `X-Webhook-Secret`; Bitrix uses its `application_token`. All **fail closed** in prod and fall open only when `DEBUG=true`. Tests neutralize auth via an autouse `_disable_auth` fixture in `conftest.py`.
 - Asterisk `manager.conf`/`sip.conf` are gitignored and rendered from `*.conf.template` by `scripts/render_asterisk_config.sh` (secrets come from `.env`). See `DEPLOYMENT.md`.
 - nginx terminates TLS and is the only public service; Postgres/Redis/app bind to loopback. Redis requires a password (`REDIS_PASSWORD`).
+
+## Production-Readiness Fixes (v1.1)
+
+### Manager Routing (from hardcoded "101")
+
+**What was fixed**: The `dial_lead` task and beat scanner previously defaulted to extension "101". This has been replaced with explicit manager assignment:
+
+- `dial_lead(lead_id, manager_extension)` now requires both parameters; no default.
+- `scan_and_schedule_new_leads()` now skips leads without `assigned_manager_id` and logs a warning.
+- Bitrix webhook `ONCRMLEADCALLADD` now requires `MANAGER_ID` field; returns 200 but skips dialing if missing.
+
+**How to use**: Assign managers via:
+1. Bitrix: send `MANAGER_ID` in the ONCRMLEADCALLADD webhook
+2. API: `PATCH /leads/{id}/status` with `assigned_manager_id`
+
+### Call Recording Paths
+
+**What was fixed**: The `Call.recording_path` field is now populated from Asterisk:
+
+- New webhook endpoint: `POST /webhooks/recording` accepts `{asterisk_unique_id, recording_path}`.
+- Asterisk dialplan (`[autodialer]`, `[from-trunk]`) now posts recording paths after `MixMonitor` completes.
+- `sync_call_to_bitrix` attaches the recording to Bitrix.
+
+### WhatsApp Template Support
+
+**What was fixed**: WhatsApp messaging now supports production-compliant HSM templates:
+
+- `WhatsAppClient.send_template(template_name, language_code, parameters)` sends pre-approved templates.
+- `NotificationService.send_lead_whatsapp(template_name=...)` uses templates when provided.
+- Text fallback retained for testing but logs a warning (outside 24h service window, will be rejected by Meta).
+
+### Bitrix Integration
+
+**What was fixed**:
+- `ONCRMLEADCALLADD` now respects `MANAGER_ID` and fails if not provided.
+- `ONCRMLEADADD` now captures and stores `MANAGER_ID` as `assigned_manager_id`.
+- Partial: one-way sync only (app → Bitrix). Two-way sync (Bitrix → app for call updates) is still backlog.
+
+### Remaining Gaps (Backlog)
+
+- **Inbound call queue targeting**: Still broadcasts all inbound to `Queue(managers)`. For skill-based routing, extend Asterisk dialplan to select queues per channel.
+- **Two-way Bitrix sync**: Bitrix can update call results in its own CRM, but the app never learns about those updates. Requires inbound webhook handler for ONCRMCALLUPDATE (not yet implemented).

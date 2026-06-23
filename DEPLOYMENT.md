@@ -84,3 +84,52 @@ docker compose run --rm app python scripts/seed_transition_rules.py
   Bitrix is not implemented).
 - Rate limiting defaults to 300 req/min per client IP (`RATE_LIMIT_PER_MINUTE`,
   Redis-backed, fails open if Redis is unavailable; 0 disables it).
+
+## Manager Routing (Fixed in v1.1)
+
+Previously, all outbound calls defaulted to extension "101". This has been fixed:
+
+- The `dial_lead` Celery task now requires an explicit `manager_extension` parameter (no default).
+- The beat task (`scan_and_schedule_new_leads`) now **requires** each lead to have `assigned_manager_id` set before dialing. Leads without assignment are skipped with a warning.
+- The Bitrix webhook `ONCRMLEADCALLADD` now respects the `MANAGER_ID` field and rejects calls without it.
+- All inbound calls are routed through the generic `Queue(managers)` (Asterisk queue), which broadcasts to available managers. For skill-based routing, extend the dialplan to select specific queues.
+
+**Configuration**: Ensure leads are assigned a manager via:
+1. Bitrix webhook (`MANAGER_ID` field in ONCRMLEADCALLADD)
+2. Manual assignment via PATCH `/leads/{id}/status` with `assigned_manager_id`
+
+## Call Recording (Fixed in v1.1)
+
+Recording paths are now captured:
+
+- Asterisk dialplan (`[autodialer]` and `[from-trunk]` contexts) now post recording paths to `/webhooks/recording` after `MixMonitor` completes.
+- The `Call.recording_path` field is populated from the webhook.
+- `sync_call_to_bitrix` now attaches the recording to Bitrix via `telephony.externalcall.attachrecord`.
+
+**Requirement**: The recording webhook requires the same `X-Webhook-Secret` as other Asterisk webhooks.
+
+## WhatsApp Templates (Fixed in v1.1)
+
+WhatsApp messaging now supports HSM (pre-approved) templates for production compliance:
+
+- `WhatsAppClient.send_template()` sends Meta-approved templates (required for messages outside the 24-hour service window).
+- `NotificationService.send_lead_whatsapp()` now accepts a `template_name` parameter.
+- Free-form text messages are retained as a fallback for testing but generate a warning (will fail outside the 24h window in production).
+
+**Configuration**: Create templates in Meta's WhatsApp Business Account and configure the template name in the notification task.
+
+## Bitrix Integration (Partial Fix in v1.1)
+
+Bitrix call sync now preserves `MANAGER_ID` from outgoing webhooks:
+
+- `ONCRMLEADCALLADD` webhook now requires and respects `MANAGER_ID` (previously defaulted to "101").
+- `ONCRMLEADADD` webhook now captures `MANAGER_ID` if present.
+- One-way sync remains: app → Bitrix (call results) and leads → Bitrix. Inbound Bitrix call updates are not yet synced back (backlog for two-way sync).
+
+## Inbound Call Routing (Unchanged)
+
+Inbound calls continue to route through `Queue(managers)` broadcast to all available members. For channel-based or skill-based routing:
+
+1. Create separate queues in `asterisk/queues.conf` (e.g., `[premium]`, `[standard]`).
+2. Extend the `[from-trunk]` dialplan to select queues based on `${EXTEN}` (tracking number).
+3. No app code changes needed — queuing is handled by Asterisk.

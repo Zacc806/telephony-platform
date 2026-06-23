@@ -89,17 +89,25 @@ async def process_call_result_async(
     await db.commit()
 
     if action.schedule_next_call:
-        dial_lead.apply_async(
-            kwargs={
-                "lead_id": lead.id,
-                "manager_extension": call.manager_id or "101",
-            },
-            countdown=action.delay_seconds,
-        )
-        logger.info(
-            f"Scheduled next call for lead {lead.id} "
-            f"in {action.delay_seconds}s (attempt {action.next_attempt})"
-        )
+        # Use the manager from the original call, or lead's assigned manager
+        manager_ext = call.manager_id or lead.assigned_manager_id
+        if not manager_ext:
+            logger.warning(
+                f"Cannot schedule next call for lead {lead.id}: "
+                "no manager_id in call and no assigned_manager_id on lead"
+            )
+        else:
+            dial_lead.apply_async(
+                kwargs={
+                    "lead_id": lead.id,
+                    "manager_extension": manager_ext,
+                },
+                countdown=action.delay_seconds,
+            )
+            logger.info(
+                f"Scheduled next call for lead {lead.id} "
+                f"in {action.delay_seconds}s (attempt {action.next_attempt}, manager={manager_ext})"
+            )
 
     if action.send_whatsapp:
         send_whatsapp_task.apply_async(
@@ -179,7 +187,8 @@ async def process_inbound_call_async(
     1. Look up channel by called_number (call tracking)
     2. Create or find lead with channel tag
     3. Record inbound Call
-    4. Return routing instructions for Asterisk
+    4. Inbound calls are routed through the manager queue (Asterisk).
+       No auto-dial is triggered here — the inbound call IS the initial contact.
     """
     try:
         caller = normalize_phone(payload.caller_number)
@@ -206,14 +215,6 @@ async def process_inbound_call_async(
 
     action = "existing_lead" if lead.is_duplicate else "queued"
 
-    # Trigger immediate auto-dial for new inbound leads (target: < 30 seconds)
-    if not lead.is_duplicate:
-        from app.tasks.call_tasks import dial_lead
-        dial_lead.apply_async(
-            kwargs={"lead_id": lead.id, "manager_extension": "101"},
-            countdown=0,
-        )
-
     logger.info(
         f"Inbound call: caller={caller}, channel={channel}, "
         f"lead_id={lead.id}, action={action}"
@@ -235,6 +236,10 @@ async def inbound_call_webhook(
     """
     Webhook from Asterisk: incoming call received on a tracking number.
     Called from Asterisk dialplan via AGI/ARI before routing to queue.
+    
+    Inbound calls are routed through Queue(managers) in the dialplan and
+    managed by Asterisk queue logic. This webhook just registers the lead
+    in our system for tracking and CRM sync purposes.
     """
     try:
         return await process_inbound_call_async(payload, db)
@@ -274,7 +279,7 @@ async def handle_bitrix_event_async(
     Handle incoming events from Bitrix24.
 
     Supported:
-    - ONCRMLEADCALLADD: call button pressed -> dial_lead
+    - ONCRMLEADCALLADD: call button pressed -> dial_lead with explicit MANAGER_ID
     - ONCRMLEADADD: new lead in Bitrix -> create local lead
     Other events are gracefully ignored.
     """
@@ -284,9 +289,16 @@ async def handle_bitrix_event_async(
     if event == "ONCRMLEADCALLADD":
         lead_bitrix_id = fields.get("LEAD_ID")
         phone = fields.get("PHONE")
-        manager_id = fields.get("MANAGER_ID", "101")
+        manager_id = fields.get("MANAGER_ID")
 
         if phone and lead_bitrix_id:
+            if not manager_id:
+                logger.warning(
+                    f"ONCRMLEADCALLADD: missing MANAGER_ID in Bitrix payload for lead {lead_bitrix_id}. "
+                    "Cannot dial without explicit manager assignment."
+                )
+                return {"status": "ok", "action": "ignored", "reason": "missing_manager_id"}
+
             result = await db.execute(
                 select(Lead).where(Lead.bitrix_id == lead_bitrix_id)
             )
@@ -298,6 +310,13 @@ async def handle_bitrix_event_async(
                     phone=phone,
                     bitrix_id=lead_bitrix_id,
                 ))
+                # Update with manager assignment from Bitrix
+                lead.assigned_manager_id = manager_id
+                await db.commit()
+            else:
+                # Update existing lead with manager assignment
+                lead.assigned_manager_id = manager_id
+                await db.commit()
 
             dial_lead.apply_async(
                 kwargs={"lead_id": lead.id, "manager_extension": manager_id},
@@ -321,6 +340,7 @@ async def handle_bitrix_event_async(
         phone_list = fields.get("PHONE", [])
         phone = phone_list[0].get("VALUE", "") if phone_list else ""
         source = fields.get("SOURCE_ID", "bitrix")
+        manager_id = fields.get("MANAGER_ID")
 
         if phone and bitrix_id:
             lead_svc = LeadService(db)
@@ -331,7 +351,14 @@ async def handle_bitrix_event_async(
                     source=source,
                     bitrix_id=bitrix_id,
                 ))
-                logger.info(f"Bitrix ONCRMLEADADD: local lead {lead.id} created")
+                # Assign manager from Bitrix if provided
+                if manager_id:
+                    lead.assigned_manager_id = manager_id
+                    await db.commit()
+                logger.info(
+                    f"Bitrix ONCRMLEADADD: local lead {lead.id} created "
+                    f"(manager={manager_id or 'unassigned'})"
+                )
                 return {"status": "ok", "action": "lead_synced", "lead_id": lead.id}
             except Exception as e:
                 logger.warning(f"ONCRMLEADADD sync failed: {e}")
@@ -360,3 +387,61 @@ async def bitrix_webhook(
     except Exception as e:
         logger.error(f"bitrix_webhook error: {e}")
         return {"status": "error", "detail": "internal_error"}
+
+
+# ── CALL RECORDING PATH ──────────────────────────────────────────────────────
+
+
+class CallRecordingPayload(BaseModel):
+    asterisk_unique_id: str
+    recording_path: str
+
+
+async def process_recording_async(
+    payload: CallRecordingPayload,
+    db: AsyncSession,
+) -> dict:
+    """
+    Store the Asterisk-generated recording path for a call.
+    Called from Asterisk dialplan after MixMonitor completes.
+    """
+    result = await db.execute(
+        select(Call).where(Call.asterisk_unique_id == payload.asterisk_unique_id)
+    )
+    call = result.scalar_one_or_none()
+    if not call:
+        logger.warning(
+            f"Recording webhook: call not found for {payload.asterisk_unique_id}, "
+            "ignoring recording path"
+        )
+        raise ValueError(f"Call not found: {payload.asterisk_unique_id}")
+
+    call.recording_path = payload.recording_path
+    await db.commit()
+    
+    logger.info(
+        f"Recorded call {call.id}: {payload.recording_path}"
+    )
+    
+    return {"call_id": call.id, "recording_path": payload.recording_path}
+
+
+@router.post("/recording")
+async def recording_webhook(
+    payload: CallRecordingPayload,
+    db: AsyncSession = Depends(get_db),
+    _: None = Depends(verify_webhook_secret),
+):
+    """
+    Webhook from Asterisk: recording file path for a completed call.
+    Called from Asterisk dialplan after MixMonitor writes the file.
+    
+    This endpoint captures the actual recording path so it can be attached
+    to Bitrix24 via sync_call_to_bitrix.
+    """
+    try:
+        return await process_recording_async(payload, db)
+    except ValueError as e:
+        logger.warning(f"Recording webhook error: {e}")
+        # Return 200 so Asterisk doesn't retry
+        return {"status": "warning", "detail": str(e)}

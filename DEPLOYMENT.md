@@ -78,12 +78,55 @@ docker compose run --rm app python scripts/seed_transition_rules.py
 - `GET /readyz` — readiness; returns 503 unless Postgres **and** Redis are
   reachable.
 
+## Backup & recovery
+
+All durable state lives in the `postgres_data` Docker volume (leads, calls,
+tracking numbers, transition rules/logs). Redis holds only the Celery
+broker/queue (transient) and `beat_schedule` is regenerable, so **Postgres is the
+only thing that must be backed up.** Call recordings live in the
+`asterisk_recordings` volume — back these up too if recordings are retained for
+compliance.
+
+**Backup (nightly, retain ≥14 days off-host):**
+
+```bash
+docker compose exec -T postgres \
+  pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom \
+  > "backup-$(date +%F).dump"
+```
+
+Suggested target: **RPO ≤ 24h** (nightly dump), **RTO ≤ 1h**. For tighter RPO,
+enable WAL archiving / a managed Postgres with PITR.
+
+**Restore:**
+
+```bash
+docker compose up -d postgres
+docker compose exec -T postgres \
+  pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists \
+  < backup-YYYY-MM-DD.dump
+docker compose up -d            # bring app/worker/beat back
+```
+
+**Migration rollback:** the one-shot `migrate` service runs `alembic upgrade
+head`. To undo the latest migration after a bad deploy:
+
+```bash
+docker compose run --rm app alembic downgrade -1
+```
+
+If a migration fails, `migrate` exits non-zero and `app`/`worker`/`beat` stay
+down (they wait on `service_completed_successfully`) — fix forward or `downgrade`
+before retrying `docker compose up`.
+
 ## Notes / remaining backlog
 
-- `manager_extension` is still hardcoded to `"101"` (real manager routing from
-  Bitrix is not implemented).
+- Manager routing is explicit as of v1.1 (see below) — leads without an
+  `assigned_manager_id` are skipped, not dialed on a default extension.
 - Rate limiting defaults to 300 req/min per client IP (`RATE_LIMIT_PER_MINUTE`,
   Redis-backed, fails open if Redis is unavailable; 0 disables it).
+- Skill-based inbound queue routing and two-way Bitrix sync remain backlog
+  (Asterisk-dialplan-only and v1.2 respectively).
 
 ## Manager Routing (Fixed in v1.1)
 

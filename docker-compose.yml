@@ -2,6 +2,13 @@ services:
   postgres:
     image: postgres:15-alpine
     restart: unless-stopped
+    # Resource ceilings prevent any one container from starving its siblings on
+    # a shared host. Honored by `docker compose up` (Compose v2).
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -20,6 +27,11 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512m
     # Require a password (Redis is the Celery broker; never run it open).
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
     environment:
@@ -37,6 +49,11 @@ services:
   asterisk:
     image: andrius/asterisk:20
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
     # The dialplan POSTs to the app's webhooks with this shared secret
     # (X-Webhook-Secret header, read via ${ENV(WEBHOOK_SECRET)} in
     # extensions.conf). Must match the app's WEBHOOK_SECRET.
@@ -75,6 +92,11 @@ services:
   app:
     build: .
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
     # Bound to loopback only; public traffic comes through nginx (TLS).
     ports:
       - "127.0.0.1:8000:8000"
@@ -101,6 +123,11 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
     ports:
       - "80:80"
       - "443:443"
@@ -113,6 +140,11 @@ services:
   worker:
     build: .
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1g
     command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=4
     env_file:
       - .env
@@ -129,6 +161,11 @@ services:
   beat:
     build: .
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
     command: celery -A app.worker.celery_app beat --loglevel=info --schedule=/beat/celerybeat-schedule
     env_file:
       - .env

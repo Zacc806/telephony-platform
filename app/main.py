@@ -1,7 +1,9 @@
 import logging
+import uuid
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
@@ -11,10 +13,24 @@ from app.routers import leads, calls, webhooks, tracking, transition_rules
 from app.security import require_api_key
 from app.services.ami import connect_ami, disconnect_ami
 
+# Correlates a single request across its log lines (request → worker handoff is
+# logged with this id so a lead can be traced end-to-end). Defaults to "-" for
+# logs emitted outside a request (startup, beat ticks).
+request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
+
+
+class _RequestIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_var.get()
+        return True
+
+
 logging.basicConfig(
     level=logging.DEBUG if settings.debug else logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    format="%(asctime)s %(levelname)s %(name)s [%(request_id)s]: %(message)s",
 )
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_RequestIdFilter())
 logger = logging.getLogger(__name__)
 
 # Error tracking — no-op unless SENTRY_DSN is configured.
@@ -74,6 +90,23 @@ if _origins:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+
+# Registered last so it is the OUTERMOST middleware — every request (including
+# rate-limited / CORS-rejected ones) gets a request id in its logs and response.
+@app.middleware("http")
+async def request_id_middleware(request: Request, call_next):
+    """Honor an inbound X-Request-ID (e.g. from nginx) or mint one, expose it to
+    logs via request_id_var, and echo it back on the response."""
+    rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    token = request_id_var.set(rid)
+    try:
+        response = await call_next(request)
+    finally:
+        request_id_var.reset(token)
+    response.headers["X-Request-ID"] = rid
+    return response
+
 
 # Management endpoints require the X-API-Key header. Webhooks authenticate
 # separately via their own shared secret (see app.routers.webhooks).

@@ -8,6 +8,12 @@ class Settings(BaseSettings):
     model_config = ConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
+    # SQLAlchemy connection pool tuning. Sized to worker concurrency; a stale
+    # connection (closed by Postgres after an idle window) is detected and
+    # replaced by pool_pre_ping rather than surfacing as an InterfaceError.
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800  # seconds; recycle connections before Postgres drops them
     redis_url: str = "redis://redis:6379/0"
     ami_host: str = "asterisk"
     ami_port: int = 5038

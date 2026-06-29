@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import String, DateTime, Integer, Enum, Text, Boolean
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
+from app.models.funnel import FunnelStage
 
 if TYPE_CHECKING:
     from app.models.call import Call
@@ -33,6 +34,9 @@ class Lead(Base):
     source_number: Mapped[str | None] = mapped_column(String(20))
     status: Mapped[LeadStatus] = mapped_column(
         Enum(LeadStatus), default=LeadStatus.NEW, index=True
+    )
+    funnel_stage: Mapped[FunnelStage] = mapped_column(
+        Enum(FunnelStage), default=FunnelStage.R0, index=True
     )
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
     assigned_manager_id: Mapped[str | None] = mapped_column(String(50))

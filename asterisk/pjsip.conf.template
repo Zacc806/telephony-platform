@@ -1,0 +1,277 @@
+; Template — rendered to pjsip.conf by scripts/render_asterisk_config.sh.
+; Do NOT put real secrets here; values come from environment variables (.env).
+;
+; Ported from the legacy chan_sip sip.conf: the image (andrius/asterisk:20) is
+; PJSIP-only (chan_sip is unavailable), so sip.conf was being ignored entirely.
+; Object names are kept stable so the dialplan/queues/AMI still reference
+; "freedom-trunk" and "manager_10X" unchanged.
+
+[transport-udp]
+type = transport
+protocol = udp
+bind = 0.0.0.0
+; RTP media ports are published in docker-compose.yml (10000-10100/udp).
+
+; ── SIP-транк Freedom (реальные звонки) ─────────────────────────────────────
+; SIP_TRUNK_USERNAME already embeds the SIP domain (user@host), so it doubles as
+; a full SIP URI for client_uri. If Freedom expects a bare auth username, drop
+; the "@${SIP_TRUNK_HOST}" part from SIP_TRUNK_USERNAME in .env.
+; NOTE: SIP_TRUNK_HOST (titan…) is the SIP domain/realm and sits behind Cloudflare
+; — it does NOT answer SIP. REGISTER/INVITE go to SIP_TRUNK_SERVER (sip…) instead;
+; the 401 realm is still the domain, so auth lines up.
+[freedom-reg]
+type = registration
+transport = transport-udp
+outbound_auth = freedom-auth
+server_uri = sip:${SIP_TRUNK_SERVER}
+client_uri = sip:${SIP_TRUNK_USERNAME}
+retry_interval = 60
+forbidden_retry_interval = 600
+expiration = 3600
+line = yes
+endpoint = freedom-trunk
+
+[freedom-auth]
+type = auth
+auth_type = userpass
+username = ${SIP_TRUNK_USERNAME}
+password = ${SIP_TRUNK_PASSWORD}
+
+[freedom-trunk]
+type = aor
+contact = sip:${SIP_TRUNK_SERVER}
+qualify_frequency = 60
+
+[freedom-trunk]
+type = endpoint
+transport = transport-udp
+context = from-trunk
+disallow = all
+allow = ulaw
+allow = alaw
+outbound_auth = freedom-auth
+aors = freedom-trunk
+; Outbound identity: the SBC (ITLCS) returns 404 for anonymous calls — it routes
+; by matching the From user to the provisioned account. SIP_TRUNK_FROM_USER is the
+; bare account name (no @domain, which from_user rejects). from_user overrides the
+; From URI user part even when the channel caller-ID is the lead's number, so this
+; covers both the direct trunk path and the manager-bridge autodialer path.
+from_user = ${SIP_TRUNK_FROM_USER}
+from_domain = ${SIP_TRUNK_HOST}
+callerid = ${SIP_TRUNK_FROM_USER} <${SIP_TRUNK_FROM_USER}>
+direct_media = no
+dtmf_mode = rfc4733
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+
+; Match inbound INVITEs coming from the trunk's signaling host back to this
+; endpoint (match resolves SIP_TRUNK_SERVER to its IP).
+[freedom-identify]
+type = identify
+endpoint = freedom-trunk
+match = ${SIP_TRUNK_SERVER}
+
+; ── Manager endpoints — softphones register here (8 agents, 101–108) ─────────
+; Each is endpoint + auth + aor (dynamic contact via REGISTER). The dialplan,
+; queues.conf and AmiService originate use PJSIP/manager_10X.
+
+[manager_101]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_101-auth
+aors = manager_101
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_101-auth]
+type = auth
+auth_type = userpass
+username = manager_101
+password = ${MANAGER_101_SECRET}
+[manager_101]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_102]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_102-auth
+aors = manager_102
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_102-auth]
+type = auth
+auth_type = userpass
+username = manager_102
+password = ${MANAGER_102_SECRET}
+[manager_102]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_103]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_103-auth
+aors = manager_103
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_103-auth]
+type = auth
+auth_type = userpass
+username = manager_103
+password = ${MANAGER_103_SECRET}
+[manager_103]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_104]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_104-auth
+aors = manager_104
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_104-auth]
+type = auth
+auth_type = userpass
+username = manager_104
+password = ${MANAGER_104_SECRET}
+[manager_104]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_105]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_105-auth
+aors = manager_105
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_105-auth]
+type = auth
+auth_type = userpass
+username = manager_105
+password = ${MANAGER_105_SECRET}
+[manager_105]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_106]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_106-auth
+aors = manager_106
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_106-auth]
+type = auth
+auth_type = userpass
+username = manager_106
+password = ${MANAGER_106_SECRET}
+[manager_106]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_107]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_107-auth
+aors = manager_107
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_107-auth]
+type = auth
+auth_type = userpass
+username = manager_107
+password = ${MANAGER_107_SECRET}
+[manager_107]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30
+
+[manager_108]
+type = endpoint
+transport = transport-udp
+context = from-internal
+disallow = all
+allow = ulaw
+allow = alaw
+auth = manager_108-auth
+aors = manager_108
+dtmf_mode = rfc4733
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+[manager_108-auth]
+type = auth
+auth_type = userpass
+username = manager_108
+password = ${MANAGER_108_SECRET}
+[manager_108]
+type = aor
+max_contacts = 1
+remove_existing = yes
+qualify_frequency = 30

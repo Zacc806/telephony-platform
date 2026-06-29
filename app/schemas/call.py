@@ -21,3 +21,15 @@ class CallResponse(BaseModel):
     ended_at: datetime | None
 
     model_config = {"from_attributes": True}
+
+
+class StatsResponse(BaseModel):
+    """Aggregated operational snapshot for the monitoring dashboard."""
+
+    generated_at: datetime
+    leads_by_status: dict[str, int]
+    leads_by_funnel: dict[str, int]
+    attempt_distribution: dict[str, int]
+    calls_last_hour: dict[str, int]
+    calls_last_24h: dict[str, int]
+    totals: dict[str, int]

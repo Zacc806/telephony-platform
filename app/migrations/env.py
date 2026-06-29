@@ -21,6 +21,9 @@ sys.path.insert(0, ".")
 from app.database import Base
 from app.models.lead import Lead  # noqa: F401
 from app.models.call import Call  # noqa: F401
+from app.models.tracking_number import TrackingNumber  # noqa: F401
+from app.models.transition_rule import TransitionRule  # noqa: F401
+from app.models.transition_log import LeadTransitionLog  # noqa: F401
 from app.config import settings
 
 target_metadata = Base.metadata

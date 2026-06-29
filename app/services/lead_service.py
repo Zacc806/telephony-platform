@@ -1,6 +1,9 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.lead import Lead, LeadStatus
+from app.models.funnel import FunnelStage
+from app.models.transition_rule import TriggerType
+from app.models.transition_log import LeadTransitionLog
 from app.schemas.lead import LeadCreate, LeadStatusUpdate
 import logging
 
@@ -31,7 +34,14 @@ class LeadService:
 
             if existing.status in (LeadStatus.REJECTED, LeadStatus.UNAVAILABLE):
                 logger.info(f"Reactivating lead: phone={data.phone}, id={existing.id}, prev_status={existing.status}")
+                await self._log_transition(
+                    existing,
+                    TriggerType.REACTIVATION,
+                    to_status=LeadStatus.NEW,
+                    to_funnel_stage=FunnelStage.R0,
+                )
                 existing.status = LeadStatus.NEW
+                existing.funnel_stage = FunnelStage.R0
                 existing.attempt_count = 0
                 existing.reject_reason = None
                 existing.is_duplicate = False
@@ -70,7 +80,14 @@ class LeadService:
         lead = await self.get_lead(lead_id)
         if not lead:
             return None
+        await self._log_transition(
+            lead, TriggerType.MANUAL,
+            to_status=update.status,
+            to_funnel_stage=update.funnel_stage,
+        )
         lead.status = update.status
+        if update.funnel_stage is not None:
+            lead.funnel_stage = update.funnel_stage
         if update.reject_reason is not None:
             lead.reject_reason = update.reject_reason
         if update.scheduled_at is not None:
@@ -80,6 +97,27 @@ class LeadService:
         await self._db.commit()
         await self._db.refresh(lead)
         return lead
+
+    async def _log_transition(
+        self,
+        lead: Lead,
+        trigger_type: TriggerType,
+        to_status: LeadStatus | None = None,
+        to_funnel_stage: FunnelStage | None = None,
+    ) -> None:
+        """
+        Write an audit-log row for a manual/reactivation transition (log-only —
+        the status change itself stays permissive, so no rule matching here).
+        """
+        self._db.add(LeadTransitionLog(
+            lead_id=lead.id,
+            from_status=lead.status,
+            to_status=to_status,
+            from_funnel_stage=lead.funnel_stage,
+            to_funnel_stage=to_funnel_stage,
+            trigger_type=trigger_type,
+            details={"source": "lead_service"},
+        ))
 
     async def increment_attempt(self, lead_id: int) -> Lead | None:
         lead = await self.get_lead(lead_id)

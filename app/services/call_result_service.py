@@ -1,14 +1,15 @@
 from dataclasses import dataclass
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.lead import Lead, LeadStatus
-from app.models.call import Call, CallResult
-from app.services.scheduler import SchedulerService
+from app.models.lead import Lead
+from app.models.call import Call
+from app.models.funnel import FunnelStage
+from app.models.transition_log import LeadTransitionLog
+from app.models.transition_rule import TriggerType
+from app.services.transition_engine import TransitionEngine, ActionType
 import logging
 
 logger = logging.getLogger(__name__)
-
-DROPPED_RETRY_SECONDS = 60
 
 
 @dataclass
@@ -17,47 +18,38 @@ class CallAction:
     next_attempt: int = 0
     delay_seconds: int = 0
     send_whatsapp: bool = False
+    sync_bitrix: bool = False
+    funnel_changed: bool = False
+    to_funnel_stage: FunnelStage | None = None
+    log: LeadTransitionLog | None = None
 
 
 class CallResultService:
     def __init__(self, db: AsyncSession):
         self._db = db
-        self._scheduler = SchedulerService()
+        self._engine = TransitionEngine(db)
 
     async def process_result(self, lead: Lead, call: Call, now: datetime) -> CallAction:
         """
         Process call result and return next action.
-        Updates lead status in-memory only — caller must commit.
+        Delegates the decision to the DB-backed TransitionEngine, then adapts
+        the outcome to the legacy CallAction shape. Updates lead status
+        in-memory only — caller must commit (and persist action.log).
         """
-        if call.result == CallResult.DROPPED:
-            # Dropped call does not count as an attempt — retry immediately
-            return CallAction(
-                schedule_next_call=True,
-                next_attempt=lead.attempt_count,
-                delay_seconds=DROPPED_RETRY_SECONDS,
-            )
+        outcome = await self._engine.evaluate(
+            lead=lead,
+            trigger_type=TriggerType.CALL_RESULT,
+            now=now,
+            call=call,
+        )
 
-        if call.result == CallResult.ANSWERED:
-            lead.status = LeadStatus.ANSWERED
-            return CallAction(schedule_next_call=False)
-
-        if call.result in (CallResult.NO_ANSWER, CallResult.BUSY, CallResult.FAILED):
-            next_attempt = lead.attempt_count + 1
-            schedule = self._scheduler.next_call_time(attempt=next_attempt, now=now)
-
-            if schedule.is_exhausted:
-                lead.status = LeadStatus.UNAVAILABLE
-                return CallAction(schedule_next_call=False)
-
-            if schedule.send_whatsapp:
-                lead.status = LeadStatus.MESSENGER
-                return CallAction(send_whatsapp=True)
-
-            return CallAction(
-                schedule_next_call=True,
-                next_attempt=next_attempt,
-                delay_seconds=schedule.delay_seconds,
-            )
-
-        logger.warning(f"Unknown call result {call.result} for lead {lead.id}")
-        return CallAction(schedule_next_call=False)
+        return CallAction(
+            schedule_next_call=outcome.has_action(ActionType.SCHEDULE_CALL),
+            next_attempt=outcome.next_attempt,
+            delay_seconds=outcome.delay_seconds,
+            send_whatsapp=outcome.has_action(ActionType.SEND_WHATSAPP),
+            sync_bitrix=outcome.has_action(ActionType.BITRIX_SYNC),
+            funnel_changed=outcome.to_funnel_stage is not None,
+            to_funnel_stage=outcome.to_funnel_stage,
+            log=outcome.log,
+        )

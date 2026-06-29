@@ -8,6 +8,12 @@ class Settings(BaseSettings):
     model_config = ConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
+    # SQLAlchemy connection pool tuning. Sized to worker concurrency; a stale
+    # connection (closed by Postgres after an idle window) is detected and
+    # replaced by pool_pre_ping rather than surfacing as an InterfaceError.
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800  # seconds; recycle connections before Postgres drops them
     redis_url: str = "redis://redis:6379/0"
     ami_host: str = "asterisk"
     ami_port: int = 5038
@@ -32,6 +38,26 @@ class Settings(BaseSettings):
     # Webhook security: shared secret for internal webhook calls
     # Set this to a random string and configure the same in Asterisk AGI/ARI
     webhook_secret: str = ""
+
+    # Management API auth: shared secret sent in the X-API-Key header.
+    # Required in production (DEBUG=false); when empty in DEBUG mode auth is
+    # skipped for local development.
+    api_key: str = ""
+
+    # Bitrix24 outgoing-webhook auth: the application_token Bitrix includes in
+    # the event payload's `auth` block. Required in production.
+    bitrix_application_token: str = ""
+
+    # CORS: comma-separated list of allowed origins for browser clients.
+    # Empty = no cross-origin access (default; safe for a backend service).
+    cors_origins: str = ""
+
+    # Rate limiting: max requests per client IP per minute (0 = disabled).
+    # Fails open if Redis is unavailable.
+    rate_limit_per_minute: int = 300
+
+    # Sentry DSN for error tracking (optional; disabled when empty).
+    sentry_dsn: str = ""
 
 
 @lru_cache

@@ -13,11 +13,28 @@ class AlertType(Enum):
     HIGH_LOAD = "high_load"
 
 
+# Legacy text message (for testing outside 24-hour window — will fail in prod)
 WHATSAPP_LEAD_FOLLOWUP = (
     "Здравствуйте! Мы несколько раз пробовали до вас дозвониться "
     "по вашей заявке. Когда вам будет удобно поговорить? "
     "Ответьте на это сообщение или перезвоните нам."
 )
+
+# Production templates (HSM): must be pre-approved in Meta Business Account
+# Template name must match the name configured in Bitrix/Voronka.
+# See: https://developers.facebook.com/docs/whatsapp/cloud-api/messages/message-templates
+WHATSAPP_TEMPLATES = {
+    # Template name configured in the app/.env: WHATSAPP_LEAD_FOLLOWUP_TEMPLATE
+    "lead_followup_ru": {
+        "language": "ru",
+        "description": "Day-3 follow-up message after call attempts exhausted",
+        # Parameters: {{1}} = lead name or phone
+    },
+    "lead_followup_en": {
+        "language": "en",
+        "description": "Day-3 follow-up message (English)",
+    },
+}
 
 TELEGRAM_TEMPLATES = {
     AlertType.QUEUE_OVERFLOW: (
@@ -45,25 +62,70 @@ TELEGRAM_TEMPLATES = {
 
 
 class NotificationService:
-    """Sends WhatsApp messages to clients and Telegram alerts to supervisors."""
+    """
+    Sends WhatsApp messages to clients (via HSM templates for production compliance)
+    and Telegram alerts to supervisors.
+    """
 
     def __init__(self, whatsapp: WhatsAppClient, telegram: TelegramClient):
         self._whatsapp = whatsapp
         self._telegram = telegram
 
-    async def send_lead_whatsapp(self, phone: str, lead_id: int) -> None:
-        """Send day-3 follow-up WhatsApp to a lead."""
+    async def send_lead_whatsapp(
+        self,
+        phone: str,
+        lead_id: int,
+        template_name: str | None = None,
+        language: str = "ru",
+    ) -> None:
+        """
+        Send day-3 follow-up WhatsApp to a lead via HSM template.
+        
+        Args:
+            phone: Lead phone number
+            lead_id: Lead ID for logging
+            template_name: Name of pre-approved WhatsApp template 
+                          (e.g., "lead_followup_ru"). If None, falls back to text message.
+            language: Template language code (e.g., "ru", "en")
+        
+        NOTE: Production compliance requires HSM templates. Free-form text messages
+        only work within 24 hours of customer-initiated contact (WhatsApp service window).
+        After 24h, Meta API blocks messages outside an approved template.
+        """
         try:
-            msg_id = await self._whatsapp.send_message(
-                to_phone=phone,
-                text=WHATSAPP_LEAD_FOLLOWUP,
-            )
-            if msg_id:
-                logger.info(f"WhatsApp sent to lead {lead_id} ({phone}): {msg_id}")
+            if template_name:
+                # Production path: use pre-approved template
+                msg_id = await self._whatsapp.send_template(
+                    to_phone=phone,
+                    template_name=template_name,
+                    language_code=language,
+                    parameters=None,  # For now, no params; extend per template needs
+                )
+                if msg_id:
+                    logger.info(
+                        f"WhatsApp HSM template '{template_name}' sent to lead {lead_id} "
+                        f"({phone}): {msg_id}"
+                    )
+                else:
+                    logger.info(
+                        f"WhatsApp template skipped (not configured) for lead {lead_id}"
+                    )
             else:
-                logger.info(f"WhatsApp skipped (not configured) for lead {lead_id}")
+                # Fallback: text message (testing only, fails outside 24h window)
+                logger.warning(
+                    f"send_lead_whatsapp: no template_name provided for lead {lead_id}; "
+                    "using text fallback (will fail outside 24h service window)"
+                )
+                msg_id = await self._whatsapp.send_message(
+                    to_phone=phone,
+                    text=WHATSAPP_LEAD_FOLLOWUP,
+                )
+                if msg_id:
+                    logger.info(f"WhatsApp text sent to lead {lead_id} ({phone}): {msg_id}")
+                else:
+                    logger.info(f"WhatsApp skipped (not configured) for lead {lead_id}")
         except Exception as e:
-            logger.error(f"WhatsApp failed for lead {lead_id}: {e}")
+            logger.error(f"WhatsApp send failed for lead {lead_id}: {e}")
 
     async def send_telegram_alert(self, alert_type: AlertType, **kwargs) -> None:
         """Send alert to supervisor Telegram chat."""

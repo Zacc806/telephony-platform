@@ -3,6 +3,7 @@
 # by scripts/render_asterisk_config.sh. Never commit these.
 asterisk/manager.conf
 asterisk/sip.conf
+asterisk/pjsip.conf
 __pycache__/
 *.pyc
 *.pyo

@@ -65,7 +65,7 @@ class AmiService:
             variables += f",CALL_TOKEN={call_token}"
         action = {
             "Action": "Originate",
-            "Channel": f"SIP/manager_{manager_extension}",
+            "Channel": f"PJSIP/manager_{manager_extension}",
             "Exten": phone,
             "Context": "autodialer",
             "Priority": "1",

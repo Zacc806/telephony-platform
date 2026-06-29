@@ -1,11 +1,13 @@
 import uuid
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
-from app.schemas.call import CallCreate, CallResponse
+from app.schemas.call import CallCreate, CallResponse, StatsResponse
 from app.services.ami import get_ami_service, AmiService
+from app.services.call_service import CallService
 from app.services.lead_service import LeadService
-from app.models.call import Call, CallDirection
+from app.models.call import Call, CallDirection, CallResult
 import logging
 
 router = APIRouter(prefix="/calls", tags=["calls"])
@@ -63,3 +65,31 @@ async def dial(
 async def queue_status(ami: AmiService = Depends(get_ami_service)):
     """Get manager queue status (how many online, how many waiting)."""
     return await ami.get_queue_status()
+
+
+@router.get("/stats", response_model=StatsResponse)
+async def stats(db: AsyncSession = Depends(get_db)):
+    """Aggregated operational snapshot: leads by status/funnel, recent call
+    outcomes, and attempt distribution. Powers the monitoring dashboard."""
+    return await CallService(db).stats()
+
+
+@router.get("", response_model=list[CallResponse])
+async def list_calls(
+    lead_id: int | None = None,
+    result: CallResult | None = None,
+    direction: CallDirection | None = None,
+    since: datetime | None = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    """List calls newest-first. Filter by lead, result, direction, or start time."""
+    return await CallService(db).list_calls(
+        lead_id=lead_id,
+        result=result,
+        direction=direction,
+        since=since,
+        limit=limit,
+        offset=offset,
+    )

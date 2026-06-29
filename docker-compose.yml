@@ -67,9 +67,9 @@ services:
       - "10000-10100:10000-10100/udp"
     volumes:
       - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf
-      # manager.conf and sip.conf are rendered from *.conf.template by
+      # manager.conf and pjsip.conf are rendered from *.conf.template by
       # scripts/render_asterisk_config.sh (they hold secrets and are gitignored).
-      - ./asterisk/sip.conf:/etc/asterisk/sip.conf
+      - ./asterisk/pjsip.conf:/etc/asterisk/pjsip.conf
       - ./asterisk/manager.conf:/etc/asterisk/manager.conf
       - ./asterisk/queues.conf:/etc/asterisk/queues.conf
       - asterisk_recordings:/var/spool/asterisk/monitor
@@ -99,7 +99,7 @@ services:
           memory: 1g
     # Bound to loopback only; public traffic comes through nginx (TLS).
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8000"
     env_file:
       - .env
     depends_on:

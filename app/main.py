@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.database import engine
-from app.routers import leads, calls, webhooks, tracking, transition_rules
+from app.routers import leads, calls, webhooks, tracking, transition_rules, dashboard
 from app.security import require_api_key
 from app.services.ami import connect_ami, disconnect_ami
 
@@ -116,6 +116,9 @@ app.include_router(calls.router, dependencies=_protected)
 app.include_router(webhooks.router)
 app.include_router(tracking.router, dependencies=_protected)
 app.include_router(transition_rules.router, dependencies=_protected)
+# Dashboard page is public HTML (carries no data); it fetches the protected
+# JSON endpoints client-side with the operator's API key.
+app.include_router(dashboard.router)
 
 
 @app.get("/health")
